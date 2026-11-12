@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"fefw/internal/importer"
 )
 
 type opEventKind int
@@ -16,6 +18,8 @@ const (
 	opEventScanDone
 	opEventCorpusPhase
 	opEventCorpusDone
+	opEventPatchProgress
+	opEventPatchDone
 )
 
 type opEvent struct {
@@ -26,6 +30,9 @@ type opEvent struct {
 	ScanErr  error
 	Phase    string
 	Corpus   *corpusResult
+	Patch    importer.PatchProgress
+	PatchRes *importer.PatchResult
+	PatchErr error
 }
 
 type tickMsg struct {
@@ -170,6 +177,20 @@ func (m *Model) handleOpEvent(ev opEvent) tea.Cmd {
 			m.lastCorpusAt = time.Now()
 		}
 		return nil
+	case opEventPatchProgress:
+		m.patchProg = ev.Patch
+		return waitOpEvent(m.events)
+	case opEventPatchDone:
+		m.opRunning = false
+		m.patchRes = ev.PatchRes
+		m.patchErr = ev.PatchErr
+		m.cancel = nil
+		m.events = nil
+		if ev.PatchRes != nil {
+			m.lastPatch = ev.PatchRes
+			m.lastPatchAt = time.Now()
+		}
+		return nil
 	}
 	return nil
 }
@@ -181,11 +202,18 @@ func (m *Model) operationView() string {
 	}
 	title := m.operationTitle()
 	status := m.operationStatus()
+	subtitle := "Read-only operation · no files are written."
+	if m.opKind == opPatch {
+		subtitle = "Patch output is TEST / INCOMPLETE and is not release-ready."
+		if m.opRunning {
+			subtitle = "Writes only to the selected patch output directory."
+		}
+	}
 
 	lines := []string{
 		"",
 		m.st.Title.Render(title) + "  " + m.badge(status),
-		m.st.Muted.Render("Read-only operation · no files are written."),
+		m.st.Muted.Render(subtitle),
 		"",
 	}
 	if m.opRunning {
@@ -203,6 +231,8 @@ func (m *Model) operationTitle() string {
 		return "TREE SCAN"
 	case opCorpus:
 		return "CORPUS DRY-RUN"
+	case opPatch:
+		return "BUILD PATCH"
 	default:
 		return "OPERATION"
 	}
@@ -229,16 +259,28 @@ func (m *Model) operationStatus() string {
 			return "IDLE"
 		}
 		return m.corpusRes.Status()
+	case opPatch:
+		if m.patchErr != nil {
+			return "ERROR"
+		}
+		if m.patchRes == nil {
+			return "IDLE"
+		}
+		return m.patchRes.Status
 	default:
 		return "IDLE"
 	}
 }
 
 func (m *Model) runningBody(width int) []string {
-	if m.opKind == opCorpus {
+	switch m.opKind {
+	case opCorpus:
 		return m.corpusRunningBody(width)
+	case opPatch:
+		return m.patchRunningBody(width)
+	default:
+		return m.scanRunningBody(width)
 	}
-	return m.scanRunningBody(width)
 }
 
 func (m *Model) scanRunningBody(width int) []string {
@@ -335,10 +377,14 @@ func corpusPhaseIndex(phase string) int {
 }
 
 func (m *Model) finishedBody(width int) []string {
-	if m.opKind == opCorpus {
+	switch m.opKind {
+	case opCorpus:
 		return m.corpusFinishedBody(width)
+	case opPatch:
+		return m.patchFinishedBody(width)
+	default:
+		return m.scanFinishedBody(width)
 	}
-	return m.scanFinishedBody(width)
 }
 
 func (m *Model) scanFinishedBody(width int) []string {
@@ -358,14 +404,14 @@ func (m *Model) scanFinishedBody(width int) []string {
 
 	issues := scanIssues(r)
 	failedChecks := r.HashMismatchCount + r.CountMismatchCount + r.SchemaErrorCount +
-		r.DuplicateIDCount + r.ExtraCount
+		r.DuplicateIDCount + r.ExtraCount + r.ManifestMismatchCount()
 	skipped := r.MissingCount + r.ReadErrorCount + r.SymlinkCount
 
 	lines = append(lines,
 		m.metric("files", fmt.Sprintf("%s verified", comma(r.Files)), cw),
 		m.metric("records", fmt.Sprintf("%s read", comma(r.Records)), cw),
 		m.metric("bytes", humanBytes(r.CheckedBytes), cw),
-		m.metric("manifest", map[bool]string{true: "digest matches", false: "DIGEST MISMATCH"}[r.ManifestSHA == r.Recomputed], cw),
+		m.metric("manifest", map[bool]string{true: "digest matches", false: "DIGEST MISMATCH"}[r.ManifestDigestOK()], cw),
 		m.metric("elapsed", formatDuration(r.Elapsed()), cw),
 		"",
 		m.metric("outcome", fmt.Sprintf("success %s files · failed %d checks · skipped %d files",
@@ -395,6 +441,7 @@ func (m *Model) scanDetailLines(width int) []string {
 		count int
 	}
 	categories := []category{
+		{"manifest", []string{"recomputed manifest differs from on-disk manifest"}, r.ManifestMismatchCount()},
 		{"missing", r.Missing, r.MissingCount},
 		{"hash", r.HashMismatch, r.HashMismatchCount},
 		{"count", r.CountMismatch, r.CountMismatchCount},
@@ -492,6 +539,7 @@ func (m *Model) operationHints() string {
 		m.hint("d", "diagnostics"),
 		m.hint("r", "scan"),
 		m.hint("v", "dry-run"),
+		m.hint("p", "new patch"),
 		m.hint("q", "quit"),
 	)
 }

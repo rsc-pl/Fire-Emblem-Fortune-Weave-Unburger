@@ -1,0 +1,1590 @@
+package importer
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"fefw/internal/msbt"
+	"fefw/internal/zstd"
+)
+
+// ---- Fixture builders -------------------------------------------------------
+//
+// The tests build a real (tiny) source tree with valid MSBT, MSBP and zstd
+// containers instead of mocking the importer. This exercises the same load,
+// validation, reconstruction and publication paths a real build uses.
+
+func patchTestSection(magic string, data []byte) []byte {
+	var b bytes.Buffer
+	b.WriteString(magic)
+	var u [4]byte
+	binary.LittleEndian.PutUint32(u[:], uint32(len(data)))
+	b.Write(u[:])
+	b.Write(make([]byte, 8))
+	b.Write(data)
+	for b.Len()%msbt.Align != 0 {
+		b.WriteByte(0xAB)
+	}
+	return b.Bytes()
+}
+
+func patchTestLBL1(labels []string) []byte {
+	var b bytes.Buffer
+	var u [4]byte
+	binary.LittleEndian.PutUint32(u[:], 1) // one hash bucket
+	b.Write(u[:])
+	binary.LittleEndian.PutUint32(u[:], uint32(len(labels)))
+	b.Write(u[:])
+	binary.LittleEndian.PutUint32(u[:], 12) // first entry after bucket table
+	b.Write(u[:])
+	for i, l := range labels {
+		b.WriteByte(byte(len(l)))
+		b.WriteString(l)
+		binary.LittleEndian.PutUint32(u[:], uint32(i))
+		b.Write(u[:])
+	}
+	return b.Bytes()
+}
+
+func patchTestTXT2(texts []string) []byte {
+	var b bytes.Buffer
+	var u [4]byte
+	binary.LittleEndian.PutUint32(u[:], uint32(len(texts)))
+	b.Write(u[:])
+	off := 4 + 4*len(texts)
+	for _, s := range texts {
+		binary.LittleEndian.PutUint32(u[:], uint32(off))
+		b.Write(u[:])
+		off += len(s) + 1
+	}
+	for _, s := range texts {
+		b.WriteString(s)
+		b.WriteByte(0)
+	}
+	return b.Bytes()
+}
+
+func patchTestATR1(n int) []byte {
+	var b bytes.Buffer
+	var u [4]byte
+	binary.LittleEndian.PutUint32(u[:], uint32(n))
+	b.Write(u[:])
+	binary.LittleEndian.PutUint32(u[:], 4)
+	b.Write(u[:])
+	b.Write(make([]byte, n*4))
+	return b.Bytes()
+}
+
+func patchTestMSBT(texts, labels []string) []byte {
+	var b bytes.Buffer
+	b.WriteString(msbt.MagicMSBT)
+	b.Write([]byte{0xFF, 0xFE, 0x00, 0x00, 0x00, 0x03})
+	var u [4]byte
+	binary.LittleEndian.PutUint16(u[:2], 5) // LBL1, ATO1, ATR1, TSY1, TXT2
+	b.Write(u[:2])
+	binary.LittleEndian.PutUint16(u[:2], 0)
+	b.Write(u[:2])
+	b.Write(make([]byte, 4)) // file size placeholder
+	b.Write(make([]byte, 10))
+	b.Write(patchTestSection("LBL1", patchTestLBL1(labels)))
+	b.Write(patchTestSection("ATO1", make([]byte, 4)))
+	b.Write(patchTestSection("ATR1", patchTestATR1(len(texts))))
+	b.Write(patchTestSection("TSY1", make([]byte, len(texts)*4)))
+	b.Write(patchTestSection("TXT2", patchTestTXT2(texts)))
+	out := b.Bytes()
+	binary.LittleEndian.PutUint32(out[18:22], uint32(len(out)))
+	return out
+}
+
+func patchTestMSBP() []byte {
+	out := make([]byte, 32)
+	copy(out[0:8], msbt.MagicMSBP)
+	copy(out[8:10], []byte{0xFF, 0xFE})
+	out[12] = 0 // UTF-8
+	out[13] = 4 // MSBP v4
+	binary.LittleEndian.PutUint16(out[14:16], 0)
+	binary.LittleEndian.PutUint32(out[18:22], uint32(len(out)))
+	return out
+}
+
+type patchTestBank struct {
+	Name   string
+	Labels []string
+	JP     []string
+	EN     []string
+}
+
+type patchTestFixture struct {
+	t       *testing.T
+	root    string
+	cfg     Config
+	corp    *Corpus
+	banks   []patchTestBank
+	records []Record
+}
+
+func newPatchTestFixture(t *testing.T) *patchTestFixture {
+	t.Helper()
+	root := t.TempDir()
+	fx := &patchTestFixture{
+		t:    t,
+		root: root,
+		cfg: Config{
+			ProjectRoot:     root,
+			SourceRoot:      filepath.Join(root, "source"),
+			TranslationsDir: filepath.Join(root, "translations"),
+			EvidenceDir:     filepath.Join(root, "evidence"),
+			ReportsDir:      filepath.Join(root, "reports"),
+			WorkDir:         filepath.Join(root, "work"),
+		},
+		banks: []patchTestBank{
+			{
+				Name:   "A",
+				Labels: []string{"A0", "A1", "A2", "A3"},
+				JP:     []string{"jp a0", "jp a1", "jp a2", "jp a3"},
+				EN:     []string{"official a0", "official a1", "official a2", "official a3"},
+			},
+			{
+				Name:   "B",
+				Labels: []string{"B0", "B1"},
+				JP:     []string{"jp b0", "jp b1"},
+				EN:     []string{"official b0", "official b1"},
+			},
+		},
+	}
+	fx.writeSource()
+	corp, err := LoadCorpus(fx.cfg)
+	if err != nil {
+		t.Fatalf("load fixture corpus: %v", err)
+	}
+	fx.corp = corp
+
+	ids := NewIDRegistry()
+	for i := range fx.banks {
+		bank := findBank(corp, fx.banks[i].Name)
+		if bank == nil {
+			t.Fatalf("fixture bank %s missing", fx.banks[i].Name)
+		}
+		recs, _, _, _, err := BuildBankRecords(*bank, nil, ids)
+		if err != nil {
+			t.Fatalf("build fixture records: %v", err)
+		}
+		for j := range recs {
+			finalizePatchTestRecord(&recs[j])
+		}
+		fx.records = append(fx.records, recs...)
+	}
+	fx.writeLedger()
+	return fx
+}
+
+func finalizePatchTestRecord(r *Record) {
+	r.Function = "unclassified"
+	r.Context.Speaker = EntityRef{State: "UNKNOWN", EntityID: nil, Evidence: []Evidence{}}
+	r.Context.Addressee = EntityRef{State: "UNKNOWN", EntityID: nil, Evidence: []Evidence{}}
+	r.Context.UsageState = "UNVERIFIED_CANDIDATE"
+	r.Context.DialogueRole = RoleNarration
+	r.Context.UtteranceKind = KindNarrationLine
+	r.Context.SpeakerApplicable = false
+	if r.Context.Alignment == "" {
+		r.Context.Alignment = "ALIGNED"
+	}
+	if r.Context.NeighborRecordIDs == nil {
+		r.Context.NeighborRecordIDs = []string{}
+	}
+	r.Review.Status = "UNREVIEWED"
+}
+
+func (fx *patchTestFixture) writeSource() {
+	fx.t.Helper()
+	for _, b := range fx.banks {
+		jpDir := filepath.Join(fx.cfg.SourceRoot, "romfs", "Msg", "JPja")
+		enDir := filepath.Join(fx.cfg.SourceRoot, "romfs", "Msg", "USen")
+		for _, dir := range []string{jpDir, enDir} {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				fx.t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(jpDir, b.Name+".msbt.zst"), zstd.Encode(patchTestMSBT(b.JP, b.Labels)), 0o644); err != nil {
+			fx.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(enDir, b.Name+".msbt.zst"), zstd.Encode(patchTestMSBT(b.EN, b.Labels)), 0o644); err != nil {
+			fx.t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{
+		filepath.Join(fx.cfg.SourceRoot, "romfs", "Msg", "JPja"),
+		filepath.Join(fx.cfg.SourceRoot, "romfs", "Msg", "USen"),
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "Msg.msbp"), patchTestMSBP(), 0o644); err != nil {
+			fx.t.Fatal(err)
+		}
+	}
+}
+
+func (fx *patchTestFixture) writeLedger() {
+	fx.t.Helper()
+	inv, err := Inventory(fx.cfg)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	led := Ledger{
+		SchemaVersion:   1,
+		SourceInventory: inv.Files,
+		SourceEdition:   "unit-test-fixture",
+		RoundtripStatus: "VERIFIED",
+		Notes:           "unit-test fixture ledger",
+	}
+	b, err := marshalDeterministic(led)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	if err := os.MkdirAll(fx.cfg.EvidenceDir, 0o755); err != nil {
+		fx.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx.cfg.EvidenceDir, "SOURCE_HASH_LEDGER.json"), b, 0o644); err != nil {
+		fx.t.Fatal(err)
+	}
+}
+
+func (fx *patchTestFixture) record(bank string, index int) *Record {
+	fx.t.Helper()
+	for i := range fx.records {
+		if fx.records[i].Source.Bank == bank && fx.records[i].Source.EntryIndex == index {
+			return &fx.records[i]
+		}
+	}
+	fx.t.Fatalf("fixture record %s#%d not found", bank, index)
+	return nil
+}
+
+func (fx *patchTestFixture) setRealEN(bank string, index int, text *string) {
+	fx.record(bank, index).Text.RealEN = text
+}
+
+// writeTranslations writes the canonical shards and manifest from the current
+// records. It returns the parsed manifest and the exact bytes written.
+func (fx *patchTestFixture) writeTranslations() (*Manifest, []byte) {
+	fx.t.Helper()
+	byBank := map[string][]Record{}
+	for _, r := range fx.records {
+		byBank[r.Source.Bank] = append(byBank[r.Source.Bank], r)
+	}
+	shards := map[string][]byte{}
+	for bank, recs := range byBank {
+		sort.Slice(recs, func(i, j int) bool { return recs[i].Source.EntryIndex < recs[j].Source.EntryIndex })
+		b, err := marshalDeterministic(Shard{SchemaVersion: 1, Records: recs})
+		if err != nil {
+			fx.t.Fatal(err)
+		}
+		shards["unclassified/"+bank+".json"] = b
+	}
+	man, manBytes, err := BuildManifestFromShards(shards)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	dir := filepath.Join(fx.cfg.TranslationsDir, "unclassified")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fx.t.Fatal(err)
+	}
+	for rel, b := range shards {
+		if err := os.WriteFile(filepath.Join(fx.cfg.TranslationsDir, filepath.FromSlash(rel)), b, 0o644); err != nil {
+			fx.t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(fx.cfg.TranslationsDir, "manifest.json"), manBytes, 0o644); err != nil {
+		fx.t.Fatal(err)
+	}
+	return man, manBytes
+}
+
+func (fx *patchTestFixture) writeOverlay(overrides []NoHonorificsOverride) string {
+	fx.t.Helper()
+	o := NoHonorificsOverlay{
+		SchemaVersion: 1,
+		Variant:       "no-honorifics",
+		Base:          "canonical",
+		Overrides:     overrides,
+	}
+	b, err := marshalDeterministic(o)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	p := filepath.Join(fx.cfg.TranslationsDir, "variants", "no-honorifics.json")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		fx.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		fx.t.Fatal(err)
+	}
+	return p
+}
+
+// ---- Assertion helpers ------------------------------------------------------
+
+func readPatchManifest(t *testing.T, out string) PatchManifest {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(out, "BUILD_MANIFEST.json"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	var m PatchManifest
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("decode manifest: %v", err)
+	}
+	return m
+}
+
+func readPatchBankTexts(t *testing.T, out string, edition EnglishEdition, bank string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(out, PatchModDir(edition), "romfs", "Msg", "USen", bank+".msbt.zst"))
+	if err != nil {
+		t.Fatalf("read %s overlay: %v", bank, err)
+	}
+	dec, err := DecompressZstd(raw)
+	if err != nil {
+		t.Fatalf("decompress %s overlay: %v", bank, err)
+	}
+	f, err := msbt.Parse(dec)
+	if err != nil {
+		t.Fatalf("parse %s overlay: %v", bank, err)
+	}
+	if f.TXT2 == nil {
+		t.Fatalf("%s overlay has no TXT2", bank)
+	}
+	outTexts := make([]string, len(f.TXT2.Strings))
+	for i := range f.TXT2.Strings {
+		outTexts[i] = string(f.TXT2.Strings[i])
+	}
+	return outTexts
+}
+
+func patchTestErrors(res *PatchResult) string {
+	if res == nil {
+		return ""
+	}
+	return strings.Join(res.Errors, " | ")
+}
+
+func assertNoPatchTempFiles(t *testing.T, out string) {
+	t.Helper()
+	err := filepath.WalkDir(out, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && strings.HasSuffix(d.Name(), ".tmp-patch") {
+			t.Errorf("leftover temporary file: %s", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk output: %v", err)
+	}
+}
+
+// ---- Canonical composition --------------------------------------------------
+
+func TestBuildPatchCanonicalSelection(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp("")) // intentional empty real_en
+	fx.setRealEN("B", 0, strp("real b0"))
+	man, manBytes := fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "canonical")
+	opt := PatchOptions{
+		Config:        fx.cfg,
+		Edition:       EditionHonorifics,
+		OutputDir:     out,
+		BuildVersion:  "test-build",
+		TargetVersion: "UNKNOWN",
+	}
+
+	pre, err := PatchPreflight(opt)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if !pre.SourcesStaged || !pre.LedgerPresent {
+		t.Fatalf("preflight source state: %+v", pre)
+	}
+	if pre.ManifestFiles != 2 || pre.ManifestRecords != 6 || pre.ManifestRealEN != 3 {
+		t.Fatalf("preflight manifest counts: %+v", pre)
+	}
+	if pre.OutputExists || !pre.OutputOwned || len(pre.Errors) != 0 {
+		t.Fatalf("preflight output state: %+v", pre)
+	}
+
+	res, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !res.OK() {
+		t.Fatalf("build failed: %s", patchTestErrors(res))
+	}
+	if res.Records != 6 || res.Emitted != 6 || res.Changed != 3 || res.Unchanged != 3 || res.Empty != 1 {
+		t.Fatalf("composition census: %+v", res)
+	}
+	if res.Files != 2 || res.ChangedBanks != 2 {
+		t.Fatalf("file census: files=%d banks=%d", res.Files, res.ChangedBanks)
+	}
+	for _, key := range []string{
+		"output_ownership", "source_ledger", "manifest_schema", "canonical_validation",
+		"text_fidelity", "overlay_validation", "record_mapping", "bank_rebuild",
+		"compression_roundtrip", "non_text_sections_preserved", "atomic_output",
+		"post_build_verification",
+	} {
+		if !res.Checks[key] {
+			t.Errorf("check %s not passed: %+v", key, res.Checks)
+		}
+	}
+
+	m := readPatchManifest(t, out)
+	if m.SchemaVersion != 1 || m.Kind != "fefw-patch" {
+		t.Fatalf("manifest identity: %+v", m)
+	}
+	if m.Label != "TEST / INCOMPLETE" || m.ReleaseReady {
+		t.Fatalf("manifest must be a clearly-marked test build: label=%q release_ready=%v", m.Label, m.ReleaseReady)
+	}
+	if m.Edition != EditionHonorifics || m.BuildVersion != "test-build" || m.TargetVersion != "UNKNOWN" {
+		t.Fatalf("manifest build metadata: %+v", m)
+	}
+	if m.Source.ManifestSHA256 != shaBytes(manBytes) {
+		t.Fatalf("manifest source hash mismatch")
+	}
+	if m.Source.TitleID != "UNKNOWN" || m.Source.GameVersion != "UNKNOWN" || m.Source.Region != "UNKNOWN" {
+		t.Fatalf("unknown game identity must stay explicit: %+v", m.Source)
+	}
+	if m.Source.TranslationFormat != "fefw-shards-v1" {
+		t.Fatalf("translation format: %s", m.Source.TranslationFormat)
+	}
+	if m.Composition.Banks != 2 || m.Composition.ChangedBanks != 2 || m.Composition.Records != 6 {
+		t.Fatalf("manifest composition: %+v", m.Composition)
+	}
+	if m.TotalCompressedBytes <= 0 || m.TotalDecompressed <= 0 {
+		t.Fatalf("manifest sizes: %+v", m)
+	}
+	if len(m.Files) != 2 {
+		t.Fatalf("manifest files: %+v", m.Files)
+	}
+	if m.Files[0].Path != PatchModDir(EditionHonorifics)+"/romfs/Msg/USen/A.msbt.zst" || m.Files[1].Path != PatchModDir(EditionHonorifics)+"/romfs/Msg/USen/B.msbt.zst" {
+		t.Fatalf("manifest paths not deterministic: %+v", m.Files)
+	}
+	if m.BuildID == "" {
+		t.Fatal("empty build id")
+	}
+	// The source manifest itself must be untouched by the build.
+	if _, err := os.Stat(filepath.Join(fx.cfg.TranslationsDir, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if man.Counts.RealEN != 3 {
+		t.Fatalf("fixture manifest real_en count: %d", man.Counts.RealEN)
+	}
+
+	texts := readPatchBankTexts(t, out, EditionHonorifics, "A")
+	if got := []string{texts[0], texts[1], texts[2], texts[3]}; !equalStrings(got, []string{"real a0", "official a1", "", "official a3"}) {
+		t.Fatalf("canonical A composition: %#v", got)
+	}
+	btexts := readPatchBankTexts(t, out, EditionHonorifics, "B")
+	if got := []string{btexts[0], btexts[1]}; !equalStrings(got, []string{"real b0", "official b1"}) {
+		t.Fatalf("canonical B composition: %#v", got)
+	}
+	assertNoPatchTempFiles(t, out)
+
+	pre, err = PatchPreflight(opt)
+	if err != nil {
+		t.Fatalf("post-build preflight: %v", err)
+	}
+	if !pre.OutputExists || !pre.OutputOwned || pre.OutputFiles != 4 {
+		t.Fatalf("post-build preflight: %+v", pre)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- No-Honorifics edition --------------------------------------------------
+
+func TestBuildPatchNoHonorificsOverride(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp(""))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+	ovPath := fx.writeOverlay([]NoHonorificsOverride{{
+		RecordID:         fx.record("A", 0).RecordID,
+		BaseRealENSHA256: shaHexString("real a0"),
+		RealEN:           "no-honorific a0",
+	}})
+
+	out := filepath.Join(fx.root, "out", "no-honorifics")
+	opt := PatchOptions{
+		Config:       fx.cfg,
+		Edition:      EditionNoHonorifics,
+		OutputDir:    out,
+		OverlayPath:  ovPath,
+		BuildVersion: "test-build",
+	}
+	pre, err := PatchPreflight(opt)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if !pre.OverlayPresent || pre.OverlayOverrides != 1 {
+		t.Fatalf("preflight overlay: %+v", pre)
+	}
+
+	res, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !res.OK() {
+		t.Fatalf("build failed: %s", patchTestErrors(res))
+	}
+	if res.Overrides != 1 || res.Changed != 3 || res.Files != 2 {
+		t.Fatalf("no-honorifics census: %+v", res)
+	}
+	texts := readPatchBankTexts(t, out, EditionNoHonorifics, "A")
+	if texts[0] != "no-honorific a0" {
+		t.Fatalf("override not applied: %q", texts[0])
+	}
+	m := readPatchManifest(t, out)
+	if m.Edition != EditionNoHonorifics || m.Source.OverlayOverrides != 1 || m.Source.OverlaySHA256 == "" {
+		t.Fatalf("overlay manifest metadata: %+v", m)
+	}
+	if m.Composition.Overrides != 1 {
+		t.Fatalf("overlay composition: %+v", m.Composition)
+	}
+}
+
+func TestBuildPatchRejectsInvalidOverlays(t *testing.T) {
+	setup := func(t *testing.T) (*patchTestFixture, string) {
+		fx := newPatchTestFixture(t)
+		fx.setRealEN("A", 0, strp("real a0"))
+		fx.writeTranslations()
+		out := filepath.Join(fx.root, "out", "overlay")
+		return fx, out
+	}
+	build := func(fx *patchTestFixture, out, ov string) *PatchResult {
+		res, err := BuildPatch(context.Background(), PatchOptions{
+			Config:      fx.cfg,
+			Edition:     EditionNoHonorifics,
+			OutputDir:   out,
+			OverlayPath: ov,
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected setup error: %v", err)
+		}
+		return res
+	}
+
+	t.Run("stale base hash", func(t *testing.T) {
+		fx, out := setup(t)
+		ov := fx.writeOverlay([]NoHonorificsOverride{{
+			RecordID:         fx.record("A", 0).RecordID,
+			BaseRealENSHA256: shaHexString("stale"),
+			RealEN:           "alternative",
+		}})
+		res := build(fx, out, ov)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "stale no-honorifics base hash") {
+			t.Fatalf("expected stale hash rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("unknown record", func(t *testing.T) {
+		fx, out := setup(t)
+		ov := fx.writeOverlay([]NoHonorificsOverride{{
+			RecordID:         "fefw:missing",
+			BaseRealENSHA256: shaHexString("real a0"),
+			RealEN:           "alternative",
+		}})
+		res := build(fx, out, ov)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "unknown record") {
+			t.Fatalf("expected unknown record rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("record without real_en", func(t *testing.T) {
+		fx, out := setup(t)
+		ov := fx.writeOverlay([]NoHonorificsOverride{{
+			RecordID:         fx.record("A", 1).RecordID,
+			BaseRealENSHA256: shaHexString("whatever"),
+			RealEN:           "alternative",
+		}})
+		res := build(fx, out, ov)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "without active real_en") {
+			t.Fatalf("expected missing real_en rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("redundant override", func(t *testing.T) {
+		fx, out := setup(t)
+		ov := fx.writeOverlay([]NoHonorificsOverride{{
+			RecordID:         fx.record("A", 0).RecordID,
+			BaseRealENSHA256: shaHexString("real a0"),
+			RealEN:           "real a0",
+		}})
+		res := build(fx, out, ov)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "redundant") {
+			t.Fatalf("expected redundant override rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("duplicate override", func(t *testing.T) {
+		fx, out := setup(t)
+		ov := fx.writeOverlay([]NoHonorificsOverride{
+			{RecordID: fx.record("A", 0).RecordID, BaseRealENSHA256: shaHexString("real a0"), RealEN: "one"},
+			{RecordID: fx.record("A", 0).RecordID, BaseRealENSHA256: shaHexString("real a0"), RealEN: "two"},
+		})
+		res := build(fx, out, ov)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "duplicate no-honorifics override") {
+			t.Fatalf("expected duplicate override rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("bad header", func(t *testing.T) {
+		fx, out := setup(t)
+		p := filepath.Join(fx.cfg.TranslationsDir, "variants", "no-honorifics.json")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(`{"schema_version":2,"variant":"other","base":"canonical","overrides":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res := build(fx, out, p)
+		if res.OK() || !strings.Contains(patchTestErrors(res), "invalid no-honorifics overlay header") {
+			t.Fatalf("expected overlay header rejection, got %s", patchTestErrors(res))
+		}
+	})
+}
+
+// ---- Control-token safety ---------------------------------------------------
+
+func setA3ControlOfficial(fx *patchTestFixture) {
+	// Replace A3's official text with a raw trailing control byte. The
+	// canonical token form is "official a3<#CTRL:0E>".
+	bank := fx.banks[0]
+	bank.EN[3] = "official a3\x0e"
+	fx.banks[0] = bank
+	// Rebuild the source tree and corpus so records match the new bytes.
+	fx.writeSource()
+	corp, err := LoadCorpus(fx.cfg)
+	if err != nil {
+		fx.t.Fatal(err)
+	}
+	fx.corp = corp
+	ids := NewIDRegistry()
+	var records []Record
+	for i := range fx.banks {
+		b := findBank(corp, fx.banks[i].Name)
+		recs, _, _, _, err := BuildBankRecords(*b, nil, ids)
+		if err != nil {
+			fx.t.Fatal(err)
+		}
+		for j := range recs {
+			finalizePatchTestRecord(&recs[j])
+		}
+		records = append(records, recs...)
+	}
+	fx.records = records
+	fx.writeLedger()
+}
+
+func TestBuildPatchControlTokenFallback(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	setA3ControlOfficial(fx)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp(""))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.setRealEN("A", 3, strp("real a3<#CTRL:0E><#CTRL:0E>")) // one control too many
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "control-fallback")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:       fx.cfg,
+		Edition:      EditionHonorifics,
+		OutputDir:    out,
+		BuildVersion: "test-build",
+	}, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !res.OK() {
+		t.Fatalf("build failed: %s", patchTestErrors(res))
+	}
+	if res.Fallbacks != 1 {
+		t.Fatalf("expected one safety fallback: %+v", res)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "retained official_en") {
+		t.Fatalf("fallback warning missing: %+v", res.Warnings)
+	}
+	texts := readPatchBankTexts(t, out, EditionHonorifics, "A")
+	if texts[3] != "official a3\x0e" {
+		t.Fatalf("fallback did not retain the original official slot: %q", texts[3])
+	}
+	m := readPatchManifest(t, out)
+	if m.Composition.Fallbacks != 1 {
+		t.Fatalf("manifest fallback census: %+v", m.Composition)
+	}
+}
+
+func TestBuildPatchAcceptsMatchingControlTokens(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	setA3ControlOfficial(fx)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp(""))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.setRealEN("A", 3, strp("real a3<#CTRL:0E>")) // same control sequence
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "control-match")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:    fx.cfg,
+		Edition:   EditionHonorifics,
+		OutputDir: out,
+	}, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !res.OK() || res.Fallbacks != 0 || res.Changed != 4 {
+		t.Fatalf("matching control tokens rejected: %+v %s", res, patchTestErrors(res))
+	}
+	texts := readPatchBankTexts(t, out, EditionHonorifics, "A")
+	if texts[3] != "real a3\x0e" {
+		t.Fatalf("matching control replacement not applied: %q", texts[3])
+	}
+}
+
+// ---- Determinism and incremental builds -------------------------------------
+
+func TestBuildPatchIsDeterministicAndReusesFiles(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp(""))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+
+	opt1 := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: filepath.Join(fx.root, "out", "one")}
+	opt2 := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: filepath.Join(fx.root, "out", "two")}
+	r1, err := BuildPatch(context.Background(), opt1, nil)
+	if err != nil || !r1.OK() {
+		t.Fatalf("first build: %v %s", err, patchTestErrors(r1))
+	}
+	r2, err := BuildPatch(context.Background(), opt2, nil)
+	if err != nil || !r2.OK() {
+		t.Fatalf("second build: %v %s", err, patchTestErrors(r2))
+	}
+	if r1.ManifestSHA != r2.ManifestSHA {
+		t.Fatalf("manifest hashes differ: %s vs %s", r1.ManifestSHA, r2.ManifestSHA)
+	}
+	if r1.ZipSHA == "" || r1.ZipSHA != r2.ZipSHA {
+		t.Fatalf("archive hashes differ: %s vs %s", r1.ZipSHA, r2.ZipSHA)
+	}
+	for _, rel := range []string{
+		"BUILD_MANIFEST.json",
+		PatchModDir(EditionHonorifics) + "/romfs/Msg/USen/A.msbt.zst",
+		PatchModDir(EditionHonorifics) + "/romfs/Msg/USen/B.msbt.zst",
+		"dist/" + r1.ZipName,
+	} {
+		a, err := os.ReadFile(filepath.Join(opt1.OutputDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(filepath.Join(opt2.OutputDir, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(a, b) {
+			t.Fatalf("%s differs between deterministic builds", rel)
+		}
+	}
+
+	r3, err := BuildPatch(context.Background(), opt1, nil)
+	if err != nil || !r3.OK() {
+		t.Fatalf("rebuild: %v %s", err, patchTestErrors(r3))
+	}
+	if r3.ReusedFiles != r1.Files {
+		t.Fatalf("expected %d reused files, got %d", r1.Files, r3.ReusedFiles)
+	}
+	if r3.StaleRemoved != 0 {
+		t.Fatalf("unexpected stale removals: %d", r3.StaleRemoved)
+	}
+	if r3.ManifestSHA != r1.ManifestSHA {
+		t.Fatalf("rebuild changed manifest hash")
+	}
+}
+
+func TestBuildPatchRemovesStaleOwnedFiles(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("A", 2, strp(""))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "incremental")
+	opt := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}
+	r1, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r1.OK() || r1.Files != 2 {
+		t.Fatalf("first build: %v %s", err, patchTestErrors(r1))
+	}
+	if _, err := os.Stat(filepath.Join(out, PatchModDir(EditionHonorifics), "romfs", "Msg", "USen", "B.msbt.zst")); err != nil {
+		t.Fatalf("B overlay missing after first build: %v", err)
+	}
+
+	// B no longer has any effective change.
+	fx.setRealEN("B", 0, nil)
+	fx.writeTranslations()
+	r2, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r2.OK() {
+		t.Fatalf("second build: %v %s", err, patchTestErrors(r2))
+	}
+	if r2.Files != 1 || r2.StaleRemoved != 1 || r2.ReusedFiles != 1 {
+		t.Fatalf("incremental census: files=%d stale=%d reused=%d", r2.Files, r2.StaleRemoved, r2.ReusedFiles)
+	}
+	if _, err := os.Stat(filepath.Join(out, PatchModDir(EditionHonorifics), "romfs", "Msg", "USen", "B.msbt.zst")); !os.IsNotExist(err) {
+		t.Fatalf("stale B overlay was not removed: %v", err)
+	}
+	m := readPatchManifest(t, out)
+	if len(m.Files) != 1 || m.Files[0].Bank != "A" {
+		t.Fatalf("stale manifest entry: %+v", m.Files)
+	}
+}
+
+// ---- Preflight, cancellation and source authentication ----------------------
+
+func TestBuildPatchNoEffectiveChanges(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.writeTranslations()
+	out := filepath.Join(fx.root, "out", "no-change")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:    fx.cfg,
+		Edition:   EditionHonorifics,
+		OutputDir: out,
+	}, nil)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if !res.OK() {
+		t.Fatalf("no-change build failed: %s", patchTestErrors(res))
+	}
+	if res.Files != 0 || res.Changed != 0 || res.Unchanged != 6 {
+		t.Fatalf("no-change census: %+v", res)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, " "), "no effective text changes") {
+		t.Fatalf("missing no-change warning: %+v", res.Warnings)
+	}
+	m := readPatchManifest(t, out)
+	if len(m.Files) != 0 {
+		t.Fatalf("no-change manifest lists files: %+v", m.Files)
+	}
+	entries, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "BUILD_MANIFEST.json" {
+		t.Fatalf("no-change output must contain only the manifest: %v", entries)
+	}
+}
+
+func TestBuildPatchCanceledDoesNotWrite(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.writeTranslations()
+	out := filepath.Join(fx.root, "out", "canceled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := BuildPatch(ctx, PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v (result %+v)", err, res)
+	}
+	if res != nil {
+		t.Fatalf("canceled build returned a result: %+v", res)
+	}
+	if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+		t.Fatalf("canceled build created output: %v", statErr)
+	}
+}
+
+func TestBuildPatchRejectsUnverifiedSource(t *testing.T) {
+	t.Run("changed source file", func(t *testing.T) {
+		fx := newPatchTestFixture(t)
+		fx.writeTranslations()
+		p := filepath.Join(fx.cfg.SourceRoot, "romfs", "Msg", "USen", "A.msbt.zst")
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.Write([]byte{0}); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		out := filepath.Join(fx.root, "out", "changed-source")
+		res, err := BuildPatch(context.Background(), PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.OK() || !strings.Contains(patchTestErrors(res), "source hash changed") {
+			t.Fatalf("expected source hash rejection, got %s", patchTestErrors(res))
+		}
+		if _, statErr := os.Stat(out); !os.IsNotExist(statErr) {
+			t.Fatalf("failed build created output: %v", statErr)
+		}
+	})
+
+	t.Run("missing ledger", func(t *testing.T) {
+		fx := newPatchTestFixture(t)
+		fx.writeTranslations()
+		if err := os.Remove(filepath.Join(fx.cfg.EvidenceDir, "SOURCE_HASH_LEDGER.json")); err != nil {
+			t.Fatal(err)
+		}
+		res, err := BuildPatch(context.Background(), PatchOptions{
+			Config:    fx.cfg,
+			Edition:   EditionHonorifics,
+			OutputDir: filepath.Join(fx.root, "out", "no-ledger"),
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.OK() || !strings.Contains(patchTestErrors(res), "source ledger") {
+			t.Fatalf("expected ledger rejection, got %s", patchTestErrors(res))
+		}
+	})
+
+	t.Run("missing source tree", func(t *testing.T) {
+		fx := newPatchTestFixture(t)
+		fx.writeTranslations()
+		if err := os.RemoveAll(fx.cfg.SourceRoot); err != nil {
+			t.Fatal(err)
+		}
+		res, err := BuildPatch(context.Background(), PatchOptions{
+			Config:    fx.cfg,
+			Edition:   EditionHonorifics,
+			OutputDir: filepath.Join(fx.root, "out", "no-source"),
+		}, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if res.OK() || !strings.Contains(patchTestErrors(res), "source inventory") {
+			t.Fatalf("expected source inventory rejection, got %s", patchTestErrors(res))
+		}
+	})
+}
+
+// ---- Output ownership and location safety -----------------------------------
+
+func TestBuildPatchRefusesUnrelatedOutput(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "unrelated")
+	if err := os.MkdirAll(out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(out, "notes.txt")
+	if err := os.WriteFile(notes, []byte("owner data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := BuildPatch(context.Background(), PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.OK() || !strings.Contains(patchTestErrors(res), "not empty") {
+		t.Fatalf("expected unrelated output rejection, got %s", patchTestErrors(res))
+	}
+	if b, err := os.ReadFile(notes); err != nil || string(b) != "owner data\n" {
+		t.Fatalf("unrelated file was touched: %v %q", err, b)
+	}
+}
+
+func TestBuildPatchRefusesSymlinkOutput(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+	realDir := filepath.Join(fx.root, "out", "real")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(fx.root, "out", "link")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	res, err := BuildPatch(context.Background(), PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: link}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.OK() || !strings.Contains(patchTestErrors(res), "symlink") {
+		t.Fatalf("expected symlink rejection, got %s", patchTestErrors(res))
+	}
+}
+
+func TestBuildPatchRefusesUnownedFileInPreviousBuild(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+	out := filepath.Join(fx.root, "out", "owned")
+	opt := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}
+	if res, err := BuildPatch(context.Background(), opt, nil); err != nil || !res.OK() {
+		t.Fatalf("initial build: %v %s", err, patchTestErrors(res))
+	}
+	extra := filepath.Join(out, PatchModDir(EditionHonorifics), "romfs", "Msg", "USen", "extra.txt")
+	if err := os.WriteFile(extra, []byte("unowned"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.OK() || !strings.Contains(patchTestErrors(res), "not owned") {
+		t.Fatalf("expected unowned-file rejection, got %s", patchTestErrors(res))
+	}
+	if b, err := os.ReadFile(extra); err != nil || string(b) != "unowned" {
+		t.Fatalf("unowned file was touched: %v %q", err, b)
+	}
+}
+
+func TestBuildPatchRejectsUnsafeOutputLocations(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.writeTranslations()
+	cases := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{"inside translations", filepath.Join(fx.cfg.TranslationsDir, "out"), "inside translations"},
+		{"project root", fx.root, "must not be the project root"},
+		{"contains project root", filepath.Dir(fx.root), "must not contain the project root"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := BuildPatch(context.Background(), PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: tc.out}, nil)
+			if err == nil {
+				t.Fatalf("expected a configuration error, got result %+v", res)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %q does not contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// ---- Physical mapping validation --------------------------------------------
+
+func TestValidatePatchRecordRejectsMismatchedIdentity(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	bank := findBank(fx.corp, "A")
+	if bank == nil {
+		t.Fatal("fixture bank A missing")
+	}
+	if err := validatePatchRecord(*fx.record("A", 0), bank); err != nil {
+		t.Fatalf("baseline record rejected: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Record)
+		want   string
+	}{
+		{"label", func(r *Record) { r.Source.Label = "WRONG" }, "does not match authenticated label"},
+		{"asset", func(r *Record) { r.Source.OfficialENAsset = strp("Msg/USen/Z.msbt.zst") }, "does not match authenticated asset"},
+		{"hash", func(r *Record) { r.Source.OfficialENSourceSHA256 = strp("deadbeef") }, "does not match authenticated"},
+		{"index", func(r *Record) { r.Source.EntryIndex = 999 }, "out of range"},
+		{"text fidelity", func(r *Record) { r.Text.OfficialEN = strp("different text") }, "text fidelity mismatch"},
+		{"missing bank", func(r *Record) { r.Source.Bank = "" }, "source.bank is empty"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := *fx.record("A", 0)
+			tc.mutate(&rec)
+			err := validatePatchRecord(rec, bank)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestComposePatchPlanRejectsDuplicateAndUnknownSlots(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	bank := findBank(fx.corp, "A")
+	if bank == nil {
+		t.Fatal("fixture bank A missing")
+	}
+	norm := &normalizedPatchOptions{PatchOptions: PatchOptions{Edition: EditionHonorifics}}
+	newPlan := func(records []Record, byBank map[string][]Record) *patchPlan {
+		return &patchPlan{
+			normalized:  norm,
+			bankByName:  map[string]*Bank{"A": bank},
+			records:     records,
+			byBank:      byBank,
+			replace:     map[string]map[int][]byte{},
+			changedFile: map[string]int{},
+		}
+	}
+
+	t.Run("duplicate slot", func(t *testing.T) {
+		rec := *fx.record("A", 0)
+		records := []Record{rec, rec}
+		plan := newPlan(records, map[string][]Record{"A": records})
+		if _, err := composePatchPlan(plan, nil); err == nil || !strings.Contains(err.Error(), "claimed by both") {
+			t.Fatalf("expected duplicate slot rejection, got %v", err)
+		}
+	})
+
+	t.Run("unknown bank", func(t *testing.T) {
+		rec := *fx.record("A", 0)
+		rec.Source.Bank = "MISSING"
+		records := []Record{rec}
+		plan := newPlan(records, map[string][]Record{"MISSING": records})
+		if _, err := composePatchPlan(plan, nil); err == nil || !strings.Contains(err.Error(), "unknown bank") {
+			t.Fatalf("expected unknown bank rejection, got %v", err)
+		}
+	})
+}
+
+func TestLoadPatchRecordsRejectsUnsafeManifestPaths(t *testing.T) {
+	man := &Manifest{
+		SchemaVersion: 1,
+		Files:         []ManifestFile{{Path: "../escape.json", SHA256: "x", Records: 0, Type: "unclassified"}},
+	}
+	if _, _, err := loadPatchRecords(Config{TranslationsDir: t.TempDir()}, man); err == nil || !strings.Contains(err.Error(), "unsafe manifest path") {
+		t.Fatalf("expected unsafe path rejection, got %v", err)
+	}
+
+	dup := &Manifest{
+		SchemaVersion: 1,
+		Files: []ManifestFile{
+			{Path: "unclassified/A.json", SHA256: "x", Records: 0, Type: "unclassified"},
+			{Path: "unclassified/A.json", SHA256: "y", Records: 0, Type: "unclassified"},
+		},
+	}
+	if _, _, err := loadPatchRecords(Config{TranslationsDir: t.TempDir()}, dup); err == nil || !strings.Contains(err.Error(), "duplicate manifest path") {
+		t.Fatalf("expected duplicate path rejection, got %v", err)
+	}
+}
+
+// ---- LayeredFS layout, archive packaging and independence -------------------
+
+func readPatchArchive(t *testing.T, out string, pkg *PatchPackage) (map[string][]byte, *zip.Reader) {
+	t.Helper()
+	if pkg == nil {
+		t.Fatal("manifest has no package")
+	}
+	raw, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(pkg.Path)))
+	if err != nil {
+		t.Fatalf("read archive: %v", err)
+	}
+	if int64(len(raw)) != pkg.Size || shaBytes(raw) != pkg.SHA256 {
+		t.Fatalf("archive metadata mismatch: size=%d/%d sha=%s/%s", len(raw), pkg.Size, shaBytes(raw), pkg.SHA256)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open archive: %v", err)
+	}
+	entries := map[string][]byte{}
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || f.FileInfo().Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("archive has a non-regular entry %q", f.Name)
+		}
+		if _, dup := entries[f.Name]; dup {
+			t.Fatalf("duplicate archive entry %q", f.Name)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[f.Name] = body
+	}
+	return entries, zr
+}
+
+func TestBuildPatchLayeredFSLayoutAndUnknownTitleID(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "layout")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:       fx.cfg,
+		Edition:      EditionHonorifics,
+		OutputDir:    out,
+		BuildVersion: "test-build",
+	}, nil)
+	if err != nil || !res.OK() {
+		t.Fatalf("build: %v %s", err, patchTestErrors(res))
+	}
+	modRoot := PatchModDir(EditionHonorifics)
+	if res.Layout != PatchLayoutLayeredFS || res.ModRoot != modRoot {
+		t.Fatalf("layout result: %+v", res)
+	}
+	if res.ZipName != modRoot+"-test-build.zip" || res.ZipPath != modRoot+"-test-build.zip" && !strings.HasSuffix(res.ZipPath, "/dist/"+modRoot+"-test-build.zip") {
+		t.Fatalf("archive naming: %q %q", res.ZipName, res.ZipPath)
+	}
+	if !res.Validation.AssetsGenerated || !res.Validation.BinariesValidated || !res.Validation.PackageAssembled {
+		t.Fatalf("delivery validation levels: %+v", res.Validation)
+	}
+	if res.Validation.LoaderConfirmed != "UNKNOWN_NOT_TESTED" || res.Validation.InGameConfirmed != "UNKNOWN_NOT_TESTED" || res.Validation.Runtime != "UNKNOWN_NOT_TESTED" {
+		t.Fatalf("runtime must stay unclaimed: %+v", res.Validation)
+	}
+	if _, err := os.Stat(filepath.Join(out, modRoot, "romfs", "Msg", "USen", "A.msbt.zst")); err != nil {
+		t.Fatalf("mod tree path missing: %v", err)
+	}
+	m := readPatchManifest(t, out)
+	if m.Layout != PatchLayoutLayeredFS || m.ModRoot != modRoot || m.TargetVersion != "UNKNOWN" {
+		t.Fatalf("manifest layout metadata: %+v", m)
+	}
+	if m.Source.TitleID != "UNKNOWN" || m.Source.Region != "UNKNOWN" || m.Source.GameVersion != "UNKNOWN" {
+		t.Fatalf("unknown title identity was invented: %+v", m.Source)
+	}
+	if m.Package == nil || m.Package.Path != "dist/"+modRoot+"-test-build.zip" || m.Package.Root != modRoot {
+		t.Fatalf("manifest package: %+v", m.Package)
+	}
+	if _, err := os.Stat(filepath.Join(out, "atmosphere")); !os.IsNotExist(err) {
+		t.Fatalf("unknown title id must not create an atmosphere directory: %v", err)
+	}
+
+	if _, err := PatchModRoot(EditionHonorifics, PatchLayoutAtmosphere, "UNKNOWN"); err == nil {
+		t.Fatal("unknown title id must be rejected for the atmosphere layout")
+	}
+	if _, err := PatchModRoot(EditionHonorifics, PatchLayoutAtmosphere, "not-hex"); err == nil {
+		t.Fatal("malformed title id must be rejected")
+	}
+	root, err := PatchModRoot(EditionHonorifics, PatchLayoutAtmosphere, "0100ABCDEF123456")
+	if err != nil || root != "atmosphere/contents/0100abcdef123456" {
+		t.Fatalf("known title id layout: %q %v", root, err)
+	}
+
+	atmOut := filepath.Join(fx.root, "out", "atmosphere-unknown")
+	res, err = BuildPatch(context.Background(), PatchOptions{
+		Config:    fx.cfg,
+		Edition:   EditionHonorifics,
+		OutputDir: atmOut,
+		Layout:    PatchLayoutAtmosphere,
+	}, nil)
+	if err != nil {
+		t.Fatalf("atmosphere build returned a setup error: %v", err)
+	}
+	if res.OK() || !strings.Contains(patchTestErrors(res), "title id") {
+		t.Fatalf("atmosphere layout with unknown title id must fail explicitly: %s", patchTestErrors(res))
+	}
+	if _, err := os.Stat(atmOut); !os.IsNotExist(err) {
+		t.Fatalf("failed atmosphere layout wrote output: %v", err)
+	}
+}
+
+func TestBuildPatchArchiveMatchesPublishedTree(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "archive")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:       fx.cfg,
+		Edition:      EditionHonorifics,
+		OutputDir:    out,
+		BuildVersion: "test-build",
+	}, nil)
+	if err != nil || !res.OK() {
+		t.Fatalf("build: %v %s", err, patchTestErrors(res))
+	}
+	m := readPatchManifest(t, out)
+	entries, _ := readPatchArchive(t, out, m.Package)
+	if len(entries) != len(m.Files) {
+		t.Fatalf("archive entries=%d files=%d", len(entries), len(m.Files))
+	}
+	for _, f := range m.Files {
+		got, ok := entries[f.Path]
+		if !ok {
+			t.Fatalf("archive missing %s", f.Path)
+		}
+		onDisk, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(f.Path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, onDisk) {
+			t.Fatalf("archive %s differs from the published tree", f.Path)
+		}
+		if !strings.HasPrefix(f.Path, m.ModRoot+"/romfs/Msg/USen/") {
+			t.Fatalf("archive entry is outside the mod root: %s", f.Path)
+		}
+	}
+	if _, ok := entries["BUILD_MANIFEST.json"]; ok {
+		t.Fatal("manifest must not be inside the ready-to-extract archive")
+	}
+}
+
+func TestBuildPatchEditionsAreIndependent(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+	ovPath := fx.writeOverlay([]NoHonorificsOverride{{
+		RecordID:         fx.record("A", 0).RecordID,
+		BaseRealENSHA256: shaHexString("real a0"),
+		RealEN:           "no-honorific a0",
+	}})
+
+	honOut := filepath.Join(fx.root, "out", "honorifics")
+	noHonOut := filepath.Join(fx.root, "out", "no-honorifics")
+	hon, err := BuildPatch(context.Background(), PatchOptions{
+		Config: fx.cfg, Edition: EditionHonorifics, OutputDir: honOut, BuildVersion: "test-build",
+	}, nil)
+	if err != nil || !hon.OK() {
+		t.Fatalf("canonical build: %v %s", err, patchTestErrors(hon))
+	}
+	noHon, err := BuildPatch(context.Background(), PatchOptions{
+		Config: fx.cfg, Edition: EditionNoHonorifics, OutputDir: noHonOut, OverlayPath: ovPath, BuildVersion: "test-build",
+	}, nil)
+	if err != nil || !noHon.OK() {
+		t.Fatalf("no-honorifics build: %v %s", err, patchTestErrors(noHon))
+	}
+
+	honMan, noHonMan := readPatchManifest(t, honOut), readPatchManifest(t, noHonOut)
+	if honMan.ModRoot != PatchModDir(EditionHonorifics) || noHonMan.ModRoot != PatchModDir(EditionNoHonorifics) {
+		t.Fatalf("edition mod roots: %q %q", honMan.ModRoot, noHonMan.ModRoot)
+	}
+	if honMan.Edition != EditionHonorifics || noHonMan.Edition != EditionNoHonorifics {
+		t.Fatalf("edition metadata: %q %q", honMan.Edition, noHonMan.Edition)
+	}
+	if honMan.Package.Name != PatchModDir(EditionHonorifics)+"-test-build.zip" ||
+		noHonMan.Package.Name != PatchModDir(EditionNoHonorifics)+"-test-build.zip" {
+		t.Fatalf("edition archive names: %q %q", honMan.Package.Name, noHonMan.Package.Name)
+	}
+	honEntries, _ := readPatchArchive(t, honOut, honMan.Package)
+	noHonEntries, _ := readPatchArchive(t, noHonOut, noHonMan.Package)
+	for name := range honEntries {
+		if !strings.HasPrefix(name, honMan.ModRoot+"/") {
+			t.Fatalf("canonical archive contains foreign path %s", name)
+		}
+	}
+	for name := range noHonEntries {
+		if !strings.HasPrefix(name, noHonMan.ModRoot+"/") {
+			t.Fatalf("no-honorifics archive contains foreign path %s", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(honOut, noHonMan.ModRoot)); !os.IsNotExist(err) {
+		t.Fatalf("canonical output contains the no-honorifics tree: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(noHonOut, honMan.ModRoot)); !os.IsNotExist(err) {
+		t.Fatalf("no-honorifics output contains the canonical tree: %v", err)
+	}
+	if got := readPatchBankTexts(t, noHonOut, EditionNoHonorifics, "A"); got[0] != "no-honorific a0" {
+		t.Fatalf("override was not confined to its edition: %q", got[0])
+	}
+	if got := readPatchBankTexts(t, honOut, EditionHonorifics, "A"); got[0] != "real a0" {
+		t.Fatalf("canonical edition was contaminated: %q", got[0])
+	}
+}
+
+func TestBuildPatchIncrementalCacheAndMinorUpdate(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+
+	out := filepath.Join(fx.root, "out", "incremental-cache")
+	opt := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out, BuildVersion: "test-build"}
+	r1, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r1.OK() {
+		t.Fatalf("first build: %v %s", err, patchTestErrors(r1))
+	}
+	if r1.CacheMisses != 2 || r1.CacheHits != 0 {
+		t.Fatalf("first cache census: hits=%d misses=%d", r1.CacheHits, r1.CacheMisses)
+	}
+	r2, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r2.OK() {
+		t.Fatalf("repeat build: %v %s", err, patchTestErrors(r2))
+	}
+	if r2.CacheHits != 2 || r2.CacheMisses != 0 {
+		t.Fatalf("repeat cache census: hits=%d misses=%d", r2.CacheHits, r2.CacheMisses)
+	}
+	if r2.ReusedFiles != 2 || !r2.ZipReused {
+		t.Fatalf("repeat reuse census: files=%d zip=%v", r2.ReusedFiles, r2.ZipReused)
+	}
+
+	// A minor canonical edit touches only the bank that owns the record.
+	fx.setRealEN("A", 0, strp("real a0 v2"))
+	fx.writeTranslations()
+	r3, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r3.OK() {
+		t.Fatalf("minor update build: %v %s", err, patchTestErrors(r3))
+	}
+	if r3.CacheHits != 1 || r3.CacheMisses != 1 {
+		t.Fatalf("minor update cache census: hits=%d misses=%d", r3.CacheHits, r3.CacheMisses)
+	}
+	if r3.ReusedFiles != 1 {
+		t.Fatalf("unrelated bank was rewritten: reused=%d", r3.ReusedFiles)
+	}
+	if r3.ManifestSHA == r2.ManifestSHA {
+		t.Fatal("minor update did not change the manifest")
+	}
+	if got := readPatchBankTexts(t, out, EditionHonorifics, "A"); got[0] != "real a0 v2" {
+		t.Fatalf("minor update not applied: %q", got[0])
+	}
+}
+
+func TestBuildPatchCacheInvalidatesOnOverlayChange(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+	ov := fx.writeOverlay([]NoHonorificsOverride{{
+		RecordID:         fx.record("A", 0).RecordID,
+		BaseRealENSHA256: shaHexString("real a0"),
+		RealEN:           "no-honorific a0",
+	}})
+	out := filepath.Join(fx.root, "out", "overlay-cache")
+	opt := PatchOptions{Config: fx.cfg, Edition: EditionNoHonorifics, OutputDir: out, OverlayPath: ov, BuildVersion: "test-build"}
+	r1, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r1.OK() {
+		t.Fatalf("first build: %v %s", err, patchTestErrors(r1))
+	}
+	if r1.CacheMisses != 1 {
+		t.Fatalf("first cache census: %+v", r1)
+	}
+	r2, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r2.OK() || r2.CacheHits != 1 {
+		t.Fatalf("repeat cache census: %v %+v", err, r2)
+	}
+	ov2 := fx.writeOverlay([]NoHonorificsOverride{{
+		RecordID:         fx.record("A", 0).RecordID,
+		BaseRealENSHA256: shaHexString("real a0"),
+		RealEN:           "no-honorific a0 revised",
+	}})
+	opt.OverlayPath = ov2
+	r3, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r3.OK() {
+		t.Fatalf("overlay update build: %v %s", err, patchTestErrors(r3))
+	}
+	if r3.CacheHits != 0 || r3.CacheMisses != 1 {
+		t.Fatalf("overlay change did not invalidate the cache: %+v", r3)
+	}
+	if got := readPatchBankTexts(t, out, EditionNoHonorifics, "A"); got[0] != "no-honorific a0 revised" {
+		t.Fatalf("overlay update not applied: %q", got[0])
+	}
+}
+
+func TestBuildPatchRejectsCorruptCacheAndUnsafeArchivePaths(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+	out := filepath.Join(fx.root, "out", "cache-corrupt")
+	opt := PatchOptions{Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out}
+	r1, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r1.OK() {
+		t.Fatalf("first build: %v %s", err, patchTestErrors(r1))
+	}
+	cacheDir := DefaultPatchCacheDir(fx.cfg, EditionHonorifics)
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("cache was not populated: %v %v", entries, err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, entries[0].Name()), []byte("not a zstd frame"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := BuildPatch(context.Background(), opt, nil)
+	if err != nil || !r2.OK() {
+		t.Fatalf("build with corrupt cache: %v %s", err, patchTestErrors(r2))
+	}
+	if r2.CacheMisses != 1 || r2.CacheHits != 0 {
+		t.Fatalf("corrupt cache was trusted: hits=%d misses=%d", r2.CacheHits, r2.CacheMisses)
+	}
+
+	for _, unsafe := range []string{
+		"../escape.msbt.zst",
+		PatchModDir(EditionHonorifics) + "/romfs/Msg/USen/../../escape.msbt.zst",
+		"/absolute.msbt.zst",
+	} {
+		if _, err := buildPatchArchive(PatchModDir(EditionHonorifics), map[string]*builtBank{
+			unsafe: {compress: []byte("x")},
+		}); err == nil {
+			t.Fatalf("unsafe archive path accepted: %q", unsafe)
+		}
+	}
+}
+
+// ---- Optional real-corpus build ---------------------------------------------
+
+func projectRootForTest(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatal("could not find project root")
+		}
+		dir = parent
+	}
+}
+
+// TestBuildPatchLiveCorpus is opt-in because it inventories the private staged
+// source (hundreds of megabytes). It proves the production corpus composes;
+// the ordinary tests above stay fast and hermetic.
+func TestBuildPatchLiveCorpus(t *testing.T) {
+	if os.Getenv("FEFW_PATCH_LIVE") != "1" {
+		t.Skip("set FEFW_PATCH_LIVE=1 to build against the installed private corpus")
+	}
+	root := projectRootForTest(t)
+	cfg := DefaultConfig()
+	cfg.ProjectRoot = root
+	cfg.SourceRoot = filepath.Join(root, cfg.SourceRoot)
+	cfg.TranslationsDir = filepath.Join(root, cfg.TranslationsDir)
+	cfg.EvidenceDir = filepath.Join(root, cfg.EvidenceDir)
+	cfg.ReportsDir = filepath.Join(root, cfg.ReportsDir)
+	cfg.WorkDir = filepath.Join(root, cfg.WorkDir)
+
+	out := filepath.Join(root, ".local", "work", "patch-build", "live-test")
+	res, err := BuildPatch(context.Background(), PatchOptions{
+		Config:       cfg,
+		Edition:      EditionHonorifics,
+		OutputDir:    out,
+		BuildVersion: "live-test",
+	}, nil)
+	if err != nil {
+		t.Fatalf("live build: %v", err)
+	}
+	if !res.OK() {
+		t.Fatalf("live build failed: %s", patchTestErrors(res))
+	}
+	if res.Records == 0 || res.Files == 0 {
+		t.Fatalf("live build produced no output: %+v", res)
+	}
+	if res.ModRoot != PatchModDir(EditionHonorifics) || res.ZipEntries != res.Files {
+		t.Fatalf("live package census: mod=%q files=%d zip=%d", res.ModRoot, res.Files, res.ZipEntries)
+	}
+	if !res.Validation.AssetsGenerated || !res.Validation.BinariesValidated || !res.Validation.PackageAssembled {
+		t.Fatalf("live delivery levels: %+v", res.Validation)
+	}
+	m := readPatchManifest(t, out)
+	if m.Package == nil || m.Package.Entries != res.Files || m.Package.Root != res.ModRoot {
+		t.Fatalf("live manifest package: %+v", m.Package)
+	}
+}

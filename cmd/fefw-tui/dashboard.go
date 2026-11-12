@@ -173,7 +173,7 @@ func (m *Model) compactOps(width int) []string {
 }
 
 func (m *Model) recentBody(width int, compact bool) []string {
-	if m.lastScan == nil && m.lastCorpus == nil {
+	if m.lastScan == nil && m.lastCorpus == nil && m.lastPatch == nil {
 		lines := []string{m.st.Muted.Render("No operations run yet.")}
 		if !compact {
 			lines = append(lines, m.st.Muted.Render("Select an operation above and press Enter."))
@@ -185,6 +185,9 @@ func (m *Model) recentBody(width int, compact bool) []string {
 		parts := []string{"tree " + m.badge(m.scanReadiness())}
 		if m.lastCorpus != nil {
 			parts = append(parts, "corpus "+m.badge(m.lastCorpus.Status()))
+		}
+		if m.lastPatch != nil {
+			parts = append(parts, "patch "+m.badge(m.lastPatch.Status))
 		}
 		return []string{truncateANSI(strings.Join(parts, " · "), width)}
 	}
@@ -202,6 +205,11 @@ func (m *Model) recentBody(width int, compact bool) []string {
 		}
 		lines = append(lines, m.recentLine("corpus dry-run", m.lastCorpus.Status(), detail, width))
 	}
+	if m.lastPatch != nil {
+		detail := fmt.Sprintf("%s · %s · %s file(s)",
+			m.lastPatchAt.Format("15:04:05"), m.lastPatch.OutputDir, comma(m.lastPatch.Files))
+		lines = append(lines, m.recentLine("patch build", m.lastPatch.Status, detail, width))
+	}
 	return lines
 }
 
@@ -218,6 +226,7 @@ func (m *Model) dashboardHints(compact bool) string {
 			m.hint("enter", "run"),
 			m.hint("r", "scan"),
 			m.hint("v", "dry-run"),
+			m.hint("p", "patch"),
 			m.hint("d", "results"),
 			m.hint("?", "help"),
 		)
@@ -229,6 +238,7 @@ func (m *Model) dashboardHints(compact bool) string {
 			m.hint("enter", "run"),
 			m.hint("r", "scan"),
 			m.hint("v", "dry-run"),
+			m.hint("p", "patch"),
 			m.hint("d", "results"),
 			m.hint("?", "help"),
 		)
@@ -239,6 +249,7 @@ func (m *Model) dashboardHints(compact bool) string {
 		m.hint("enter", "run"),
 		m.hint("r", "scan"),
 		m.hint("v", "dry-run"),
+		m.hint("p", "patch"),
 		m.hint("d", "diagnostics"),
 		m.hint("b", "build"),
 		m.hint("?", "help"),
@@ -251,5 +262,5 @@ func scanIssues(r *scanResult) int {
 	}
 	return r.HashMismatchCount + r.CountMismatchCount + r.MissingCount +
 		r.ExtraCount + r.SchemaErrorCount + r.DuplicateIDCount +
-		r.SymlinkCount + r.ReadErrorCount
+		r.SymlinkCount + r.ReadErrorCount + r.ManifestMismatchCount()
 }

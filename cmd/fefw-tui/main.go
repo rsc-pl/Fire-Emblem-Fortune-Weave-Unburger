@@ -1,7 +1,8 @@
-// Command fefw-tui is a read-only terminal console for the canonical FEFW
-// corpus. It inspects the public translation tree, verifies manifest hashes
-// and record counts, and can run an in-memory corpus build when the private
-// staged sources are present. It never writes to translations or sources.
+// Command fefw-tui is a terminal console for the canonical FEFW corpus. It
+// inspects the public translation tree, verifies manifest hashes and record
+// counts, runs an in-memory corpus build when the private staged sources are
+// present, and composes a RomFS overlay into a selected output directory. It
+// never writes to translations, glossary, schemas, reports or sources.
 package main
 
 import (
@@ -31,7 +32,7 @@ func main() {
 		showHelp = flag.Bool("help", false, "print help and exit")
 	)
 	flag.Usage = func() {
-		fmt.Fprintf(flag.CommandLine.Output(), `fefw-tui — read-only canonical corpus console
+		fmt.Fprintf(flag.CommandLine.Output(), `fefw-tui — canonical corpus console
 
 usage: fefw-tui [flags]
 
@@ -44,7 +45,9 @@ flags:
   --help          print this help and exit
 
 The console never writes to translations, sources, reports or editorial
-documents. Key bindings are shown in the footer and with '?'.
+documents. BUILD PATCH writes only to the output directory selected in its
+setup screen; its output is marked TEST / INCOMPLETE. Key bindings are shown
+in the footer and with '?'.
 
 environment:
   NO_COLOR        disable ANSI colour

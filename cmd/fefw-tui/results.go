@@ -74,7 +74,7 @@ func (m *Model) helpView() string {
 	}
 	lines := []string{
 		"",
-		m.st.Title.Render("HELP") + "  " + m.st.Muted.Render("read-only console"),
+		m.st.Title.Render("HELP") + "  " + m.st.Muted.Render("local console"),
 		"",
 		m.section("keys", w),
 	}
@@ -84,6 +84,7 @@ func (m *Model) helpView() string {
 		{"enter", "run the selected operation, open a result or return"},
 		{"r", "rescan the canonical translation tree"},
 		{"v", "run the in-memory corpus dry-run"},
+		{"p", "open BUILD PATCH setup and compose a RomFS overlay"},
 		{"d", "open diagnostics and build details"},
 		{"b", "refresh build and launcher fingerprint state"},
 		{"PgUp / PgDn", "scroll diagnostics by one page"},
@@ -99,8 +100,10 @@ func (m *Model) helpView() string {
 	lines = append(lines, "")
 	lines = append(lines, m.section("safety", w))
 	safety := []string{
-		"Inspection never writes to translations, glossary, schemas or reports.",
+		"Scan, corpus and diagnostics never write to translations, glossary, schemas or reports.",
+		"BUILD PATCH writes only to its selected output directory and never edits the corpus.",
 		"The corpus dry-run loads private staged banks only when they are present.",
+		"Patch output is marked TEST / INCOMPLETE; title id and game version stay UNKNOWN.",
 		"Diagnostics report measured counts and timings; unknown totals stay indeterminate.",
 	}
 	for _, line := range safety {

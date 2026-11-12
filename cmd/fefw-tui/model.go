@@ -22,6 +22,7 @@ type screen int
 
 const (
 	screenDashboard screen = iota
+	screenPatchSetup
 	screenOperation
 	screenResults
 	screenHelp
@@ -33,6 +34,7 @@ const (
 	opNone opKind = iota
 	opScan
 	opCorpus
+	opPatch
 )
 
 type uiOptions struct {
@@ -72,13 +74,27 @@ type Model struct {
 	scanErr     error
 	corpusPhase string
 	corpusRes   *corpusResult
+	patchProg   importer.PatchProgress
+	patchRes    *importer.PatchResult
+	patchErr    error
 	events      chan opEvent
 	cancel      contextCancel
+
+	patchEdition      importer.EnglishEdition
+	patchOutput       textinput.Model
+	patchOutputBefore string
+	patchAutoOut      bool
+	patchEditing      bool
+	patchConfirm      bool
+	patchPre          *importer.PatchPreflightReport
+	patchPreErr       string
 
 	lastScan     *scanResult
 	lastScanAt   time.Time
 	lastCorpus   *corpusResult
 	lastCorpusAt time.Time
+	lastPatch    *importer.PatchResult
+	lastPatchAt  time.Time
 
 	resultsAll   []string
 	resultsLines []string
@@ -143,6 +159,24 @@ func newModel(root string, man *importer.Manifest, manSHA, manErr string, opts u
 		m.filter.Cursor.SetMode(cursor.CursorStatic)
 	}
 
+	m.patchEdition = importer.EditionHonorifics
+	m.patchAutoOut = true
+	m.patchOutput = textinput.New()
+	m.patchOutput.Prompt = "output "
+	m.patchOutput.Placeholder = importer.DefaultPatchOutputDir(importer.DefaultConfig(), importer.EditionHonorifics)
+	m.patchOutput.CharLimit = 300
+	m.patchOutput.Width = 60
+	m.patchOutput.PromptStyle = m.st.Accent
+	m.patchOutput.TextStyle = m.st.Value
+	m.patchOutput.PlaceholderStyle = m.st.Muted
+	m.patchOutput.Cursor.Style = m.st.Value
+	if m.noColor {
+		m.patchOutput.Cursor.SetMode(cursor.CursorHide)
+	} else {
+		m.patchOutput.Cursor.SetMode(cursor.CursorStatic)
+	}
+	m.resetPatchOutput()
+
 	m.ops = newOpsTable(m.st)
 	m.syncOpsTable(80)
 	m.resize(80, 24)
@@ -193,6 +227,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) View() string {
 	switch m.screen {
+	case screenPatchSetup:
+		return m.patchSetupView()
 	case screenOperation:
 		return m.operationView()
 	case screenResults:
@@ -227,6 +263,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) tea.Cmd {
 	if m.screen == screenResults && m.filterActive {
 		return m.handleFilterKey(msg)
 	}
+	if m.screen == screenPatchSetup {
+		return m.handlePatchSetupKey(msg)
+	}
 	if key == "q" {
 		return m.quit()
 	}
@@ -260,6 +299,8 @@ func (m *Model) handleDashboardKey(key string) tea.Cmd {
 		return m.startScan()
 	case "v":
 		return m.startCorpus()
+	case "p":
+		return m.openPatchSetup()
 	case "d":
 		m.openResults()
 	case "b":
@@ -295,6 +336,10 @@ func (m *Model) handleOperationKey(key string) tea.Cmd {
 	case "v":
 		if !m.opRunning {
 			return m.startCorpus()
+		}
+	case "p":
+		if !m.opRunning {
+			return m.openPatchSetup()
 		}
 	case "?":
 		if !m.opRunning {
@@ -396,12 +441,14 @@ func (m *Model) runSelected() tea.Cmd {
 	case 1:
 		return m.startCorpus()
 	case 2:
-		m.openResults()
+		return m.openPatchSetup()
 	case 3:
+		m.openResults()
+	case 4:
 		m.build = inspectBuild(m.root)
 		m.source, m.sourceErr = stagedSourceStatus(m.root)
 		m.notice = "build state refreshed"
-	case 4:
+	case 5:
 		m.openHelp()
 	}
 	return nil
@@ -410,7 +457,11 @@ func (m *Model) runSelected() tea.Cmd {
 func (m *Model) openResults() {
 	m.build = inspectBuild(m.root)
 	m.source, m.sourceErr = stagedSourceStatus(m.root)
-	m.resultsAll = strings.Split(plainReportWithCorpus(m.root, m.man, m.manSHA, m.lastScan, m.lastCorpus, m.build), "\n")
+	report := plainReportWithCorpus(m.root, m.man, m.manSHA, m.lastScan, m.lastCorpus, m.build)
+	if m.lastPatch != nil {
+		report += "\n" + patchResultReport(m.lastPatch)
+	}
+	m.resultsAll = strings.Split(report, "\n")
 	m.resultsQuery = ""
 	m.filterActive = false
 	m.filter.Blur()
@@ -470,6 +521,7 @@ func (m *Model) styleDiagnostic(line string) string {
 	case strings.HasPrefix(trimmed, "MANIFEST"),
 		strings.HasPrefix(trimmed, "CANONICAL TREE"),
 		strings.HasPrefix(trimmed, "CORPUS DRY-RUN"),
+		strings.HasPrefix(trimmed, "PATCH BUILD"),
 		strings.HasPrefix(trimmed, "BUILD"):
 		return m.st.Section.Render(line)
 	}
@@ -478,7 +530,7 @@ func (m *Model) styleDiagnostic(line string) string {
 
 func (m *Model) headerLine() string {
 	left := m.st.Brand.Render("FEFW") + " " + m.st.Title.Render("CANONICAL CORPUS CONSOLE")
-	right := m.st.Muted.Render("read-only · v" + version)
+	right := m.st.Muted.Render("local console · v" + version)
 	if ansi.StringWidth(left)+ansi.StringWidth(right)+1 <= m.width {
 		return left + strings.Repeat(" ", m.width-ansi.StringWidth(left)-ansi.StringWidth(right)) + right
 	}
@@ -636,8 +688,10 @@ func (m *Model) statusForRow(index int) string {
 		}
 		return "NOT RUN"
 	case 2:
-		return "READY"
+		return m.patchReadiness()
 	case 3:
+		return "READY"
+	case 4:
 		return "READY"
 	default:
 		return "REFERENCE"
@@ -673,8 +727,9 @@ func (m *Model) opRows() []table.Row {
 	return []table.Row{
 		{"Scan tree (r)", "Verify manifest hashes and record counts", m.statusForRow(0)},
 		{"Corpus dry-run (v)", "Build banks in memory and validate output", m.statusForRow(1)},
-		{"Diagnostics (d)", "Review scan findings and build details", m.statusForRow(2)},
-		{"Refresh build (b)", "Re-read binary and fingerprint state", m.statusForRow(3)},
-		{"Help (?)", "Keys, safety notes and display options", m.statusForRow(4)},
+		{"Build patch (p)", "Compose an installable RomFS overlay from the corpus", m.statusForRow(2)},
+		{"Diagnostics (d)", "Review scan findings and build details", m.statusForRow(3)},
+		{"Refresh build (b)", "Re-read binary and fingerprint state", m.statusForRow(4)},
+		{"Help (?)", "Keys, safety notes and display options", m.statusForRow(5)},
 	}
 }

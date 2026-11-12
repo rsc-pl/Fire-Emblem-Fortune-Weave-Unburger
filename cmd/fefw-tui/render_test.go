@@ -75,14 +75,14 @@ func TestPlainReportHasNoANSIAndRealStatus(t *testing.T) {
 		},
 	}
 	scan := &scanResult{
-		Files: 2, Records: 10, ManifestSHA: "a", Recomputed: "a",
+		Files: 2, Records: 10, ManifestSHA: "a", ManifestCanonical: "a", Recomputed: "a",
 		ManifestFiles: 2, ManifestRecords: 10,
 	}
 	report := plainReport("/project", man, "a", scan, buildInfo{Runtime: "go-test"})
 	if strings.Contains(report, "\x1b[") {
 		t.Fatal("plain report contains ANSI")
 	}
-	for _, want := range []string{"MANIFEST", "CANONICAL TREE", "CORPUS DRY-RUN", "BUILD", "status: PASS", "records: 10"} {
+	for _, want := range []string{"MANIFEST", "CANONICAL TREE", "CORPUS DRY-RUN", "PATCH BUILD", "TEST / INCOMPLETE", "BUILD", "status: PASS", "records: 10"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("plain report missing %q", want)
 		}
@@ -95,7 +95,7 @@ func TestPlainReportIncludesCorpusResult(t *testing.T) {
 		ByType: map[string]int{"story": 2}, ByReviewStatus: map[string]int{"UNREVIEWED": 2},
 	}}
 	corpus := &corpusResult{Skipped: true, Reason: "private source is not staged"}
-	report := plainReportWithCorpus("/project", man, "sha", &scanResult{ManifestSHA: "sha", Recomputed: "sha", Files: 1, Records: 2}, corpus, buildInfo{Runtime: "go-test"})
+	report := plainReportWithCorpus("/project", man, "sha", &scanResult{ManifestSHA: "sha", ManifestCanonical: "sha", Recomputed: "sha", Files: 1, Records: 2}, corpus, buildInfo{Runtime: "go-test"})
 	for _, want := range []string{"CORPUS DRY-RUN", "status: SKIPPED", "private source is not staged"} {
 		if !strings.Contains(report, want) {
 			t.Fatalf("corpus report missing %q", want)

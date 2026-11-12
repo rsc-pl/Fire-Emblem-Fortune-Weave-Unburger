@@ -92,7 +92,7 @@ func TestOperationDoesNotClaimSuccessBeforeDone(t *testing.T) {
 		Token: 7,
 		Kind:  opEventScanDone,
 		Scan: &scanResult{
-			Files: 4, Records: 10, ManifestSHA: "a", Recomputed: "a",
+			Files: 4, Records: 10, ManifestSHA: "a", ManifestCanonical: "a", Recomputed: "a",
 		},
 	})
 	if cmd != nil {
@@ -273,7 +273,7 @@ func TestFinishedScanViewFitsCompactTerminal(t *testing.T) {
 	m.opKind = opScan
 	m.scanRes = &scanResult{
 		Files: 1322, Records: 81103, CheckedBytes: 170 * 1024 * 1024,
-		ManifestSHA: "a", Recomputed: "a",
+		ManifestSHA: "a", ManifestCanonical: "a", Recomputed: "a",
 	}
 	view := m.View()
 	assertViewBounds(t, view, 60, 20)
@@ -281,6 +281,25 @@ func TestFinishedScanViewFitsCompactTerminal(t *testing.T) {
 		if !strings.Contains(view, want) {
 			t.Fatalf("compact final scan missing %q:\n%s", want, view)
 		}
+	}
+}
+
+func TestScanManifestMismatchIsNotReportedAsPass(t *testing.T) {
+	m := newTestModel(t)
+	m.screen = screenOperation
+	m.opKind = opScan
+	m.scanRes = &scanResult{
+		Files: 1, Records: 1,
+		ManifestSHA: "raw-file-digest", ManifestCanonical: "canonical", Recomputed: "different",
+	}
+	view := m.View()
+	for _, want := range []string{"[FAIL]", "DIGEST MISMATCH", "failed 1 checks", "Findings (1)", "recomputed manifest differs from on-disk manifest"} {
+		if !strings.Contains(view, want) {
+			t.Fatalf("manifest mismatch view missing %q:\n%s", want, view)
+		}
+	}
+	if strings.Contains(view, "All manifest, hash, schema and layout checks passed.") {
+		t.Fatalf("manifest mismatch reported as full pass:\n%s", view)
 	}
 }
 

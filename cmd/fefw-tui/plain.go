@@ -38,7 +38,7 @@ func plainReport(root string, man *importer.Manifest, manSHA string, scan *scanR
 func plainReportWithCorpus(root string, man *importer.Manifest, manSHA string, scan *scanResult, corpus *corpusResult, build buildInfo) string {
 	var b strings.Builder
 	b.WriteString("FEFW canonical corpus console " + version + "\n")
-	b.WriteString("read-only inspection\n")
+	b.WriteString("local inspection\n")
 	b.WriteString("root: " + root + "\n")
 	b.WriteString("runtime: " + build.Runtime + "\n")
 	b.WriteString("\n")
@@ -72,7 +72,7 @@ func plainReportWithCorpus(root string, man *importer.Manifest, manSHA string, s
 			comma(scan.Files), comma(scan.Records), comma(int(scan.CheckedBytes/1024))+" KiB")
 		fmt.Fprintf(&b, "  hashes: %d mismatch   missing: %d   extra: %d   schema: %d   duplicate ids: %d   symlinks: %d\n",
 			scan.HashMismatchCount, scan.MissingCount, scan.ExtraCount, scan.SchemaErrorCount, scan.DuplicateIDCount, scan.SymlinkCount)
-		fmt.Fprintf(&b, "  manifest digest: %s\n", map[bool]string{true: "match", false: "MISMATCH"}[scan.ManifestSHA == scan.Recomputed])
+		fmt.Fprintf(&b, "  manifest digest: %s\n", map[bool]string{true: "match", false: "MISMATCH"}[scan.ManifestDigestOK()])
 		fmt.Fprintf(&b, "  elapsed: %s\n", scan.Elapsed().Round(time.Millisecond))
 	}
 	b.WriteString("\nCORPUS DRY-RUN\n")
@@ -95,6 +95,9 @@ func plainReportWithCorpus(root string, man *importer.Manifest, manSHA string, s
 		fmt.Fprintf(&b, "  editorial guard: %d   other errors: %d\n", corpus.GuardErrors, corpus.OtherErrors)
 		fmt.Fprintf(&b, "  elapsed: %s\n", corpus.Elapsed().Round(time.Millisecond))
 	}
+	b.WriteString("\nPATCH BUILD\n")
+	b.WriteString("  status: NOT_RUN (interactive key 'p'; writes only to the selected output directory)\n")
+	b.WriteString("  label: TEST / INCOMPLETE (not release-ready; title id and game version UNKNOWN)\n")
 	b.WriteString("\nBUILD\n")
 	if build.BinaryPresent {
 		fmt.Fprintf(&b, "  binary: %s (%s, %s)\n", build.BinaryPath, comma(int(build.BinarySize)), build.BinaryMod.Format("2006-01-02 15:04:05"))

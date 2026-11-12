@@ -47,8 +47,16 @@ type scanProgress struct {
 
 type scanResult struct {
 	ManifestPath string
-	ManifestSHA  string
-	Recomputed   string
+	// ManifestSHA is the raw SHA-256 of translations/manifest.json. It is kept
+	// for external release references and plain output, not for the consistency
+	// check.
+	ManifestSHA string
+	// ManifestCanonical is the SHA-256 of the on-disk manifest after parsing it
+	// into the modeled manifest and re-serializing it with the canonical encoder.
+	ManifestCanonical string
+	// Recomputed is the SHA-256 of the manifest rebuilt from the shards, using
+	// the same canonical encoder as ManifestCanonical.
+	Recomputed string
 
 	ManifestFiles      int
 	ManifestRecords    int
@@ -95,6 +103,20 @@ func (r *scanResult) Elapsed() time.Duration {
 	return r.Finished.Sub(r.Started)
 }
 
+func (r *scanResult) ManifestDigestOK() bool {
+	if r == nil {
+		return false
+	}
+	return r.ManifestCanonical != "" && r.ManifestCanonical == r.Recomputed
+}
+
+func (r *scanResult) ManifestMismatchCount() int {
+	if r.ManifestDigestOK() {
+		return 0
+	}
+	return 1
+}
+
 func (r *scanResult) OK() bool {
 	if r == nil {
 		return false
@@ -107,8 +129,7 @@ func (r *scanResult) OK() bool {
 		r.DuplicateIDCount == 0 &&
 		r.SymlinkCount == 0 &&
 		r.ReadErrorCount == 0 &&
-		r.ManifestSHA != "" &&
-		r.ManifestSHA == r.Recomputed
+		r.ManifestDigestOK()
 }
 
 func (r *scanResult) addDetail(dst *[]string, count *int, item string) {
@@ -152,9 +173,14 @@ func scanCanonicalContext(ctx context.Context, root string, progress func(scanPr
 	if err != nil {
 		return nil, err
 	}
+	manCanonical, err := marshalManifest(man)
+	if err != nil {
+		return nil, err
+	}
 	res := &scanResult{
 		ManifestPath:       manifestPath(root),
 		ManifestSHA:        manSHA,
+		ManifestCanonical:  shaBytes(manCanonical),
 		ManifestFiles:      man.Counts.Files,
 		ManifestRecords:    man.Counts.Records,
 		ManifestJP:         man.Counts.JP,
