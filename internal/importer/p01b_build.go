@@ -354,7 +354,27 @@ func topAddressees(c []AddresseeCandidate, n int) []map[string]any {
 // BuildManifestFromShards computes the universal release manifest from shard
 // bytes. The shard's type is the first record's function.
 func BuildManifestFromShards(shards map[string][]byte) (*Manifest, []byte, error) {
+	return BuildManifestFromShardsWithPrevious(shards, nil)
+}
+
+// BuildManifestFromShardsWithPrevious computes the universal release manifest
+// from shard bytes and carries forward release-tooling metadata that is not
+// derived from shard content: per-file accepted_previous and any unknown
+// manifest fields. A nil previous manifest produces metadata-free output.
+func BuildManifestFromShardsWithPrevious(shards map[string][]byte, previous *Manifest) (*Manifest, []byte, error) {
 	m := &Manifest{SchemaVersion: 1, Counts: ManifestCounts{ByType: map[string]int{}, ByReviewStatus: map[string]int{}}}
+	if previous != nil && previous.Extra != nil {
+		m.Extra = make(map[string]json.RawMessage, len(previous.Extra))
+		for k, v := range previous.Extra {
+			m.Extra[k] = append(json.RawMessage(nil), v...)
+		}
+	}
+	previousFiles := map[string]ManifestFile{}
+	if previous != nil {
+		for _, f := range previous.Files {
+			previousFiles[f.Path] = f
+		}
+	}
 	paths := make([]string, 0, len(shards))
 	for p := range shards {
 		paths = append(paths, p)
@@ -370,7 +390,13 @@ func BuildManifestFromShards(shards map[string][]byte) (*Manifest, []byte, error
 		if len(sh.Records) > 0 {
 			typ = sh.Records[0].Function
 		}
-		m.Files = append(m.Files, ManifestFile{Path: p, SHA256: shaBytes(b), Records: len(sh.Records), Type: typ})
+		mf := ManifestFile{Path: p, SHA256: shaBytes(b), Records: len(sh.Records), Type: typ}
+		if prev, ok := previousFiles[p]; ok {
+			meta := prev.cloneManifestMetadata()
+			mf.AcceptedPrevious = meta.AcceptedPrevious
+			mf.Extra = meta.Extra
+		}
+		m.Files = append(m.Files, mf)
 		m.Counts.Files++
 		m.Counts.Records += len(sh.Records)
 		for _, r := range sh.Records {

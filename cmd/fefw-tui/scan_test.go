@@ -23,6 +23,9 @@ const sampleRecord = `{
 func writeTestCorpus(t *testing.T, records ...string) (root string, shard string) {
 	t.Helper()
 	root = t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "version.txt"), []byte("0.0.1-dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	dir := filepath.Join(root, "translations")
 	if err := os.MkdirAll(filepath.Join(dir, "unclassified"), 0o755); err != nil {
 		t.Fatal(err)

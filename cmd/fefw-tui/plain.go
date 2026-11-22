@@ -96,7 +96,7 @@ func plainReportWithCorpus(root string, man *importer.Manifest, manSHA string, s
 		fmt.Fprintf(&b, "  elapsed: %s\n", corpus.Elapsed().Round(time.Millisecond))
 	}
 	b.WriteString("\nPATCH BUILD\n")
-	b.WriteString("  status: NOT_RUN (interactive key 'p'; writes only to the selected output directory)\n")
+	b.WriteString("  status: NOT_RUN (interactive key 'p'; every final archive, the manifest copy and the optional FPS artifact are written directly to .local/dist)\n")
 	b.WriteString("  label: TEST / INCOMPLETE (not release-ready; title id and game version UNKNOWN)\n")
 	b.WriteString("\nBUILD\n")
 	if build.BinaryPresent {

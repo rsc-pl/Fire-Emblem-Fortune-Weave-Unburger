@@ -134,6 +134,7 @@ func ValidateOutputWithOptions(c Config, corp *Corpus, opt ValidateOptions) (*Va
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	staleSourceText := 0
 	for _, rel := range paths {
 		b := shards[rel]
 		mf, ok := manifestByPath[rel]
@@ -195,6 +196,9 @@ func ValidateOutputWithOptions(c Config, corp *Corpus, opt ValidateOptions) (*Va
 				if err := validateRecordText(corp, r); err != nil {
 					fail("%s: %v", r.RecordID, err)
 				}
+				if recordHasStaleSourceText(corp, r) {
+					staleSourceText++
+				}
 			}
 		}
 	}
@@ -209,6 +213,7 @@ func ValidateOutputWithOptions(c Config, corp *Corpus, opt ValidateOptions) (*Va
 	rep.Counts["real_en"] = recomputed.Counts.RealEN
 	reviewed := recomputed.Counts.Records - recomputed.Counts.ByReviewStatus["UNREVIEWED"]
 	rep.Counts["reviewed"] = reviewed
+	rep.Counts["stale_source_text"] = staleSourceText
 	rep.Checks["unique_record_ids"] = true
 	rep.Checks["manifest_hashes"] = true
 	rep.Checks["text_fidelity"] = true
@@ -362,7 +367,8 @@ func validateRecordText(corp *Corpus, r Record) error {
 		if err != nil {
 			return fmt.Errorf("JP token decode: %w", err)
 		}
-		if !bytes.Equal(raw, bank.JP.File.TXT2.Strings[r.Source.EntryIndex]) {
+		if !bytes.Equal(raw, bank.JP.File.TXT2.Strings[r.Source.EntryIndex]) &&
+			!isNULTruncationPrefix(raw, bank.JP.File.TXT2.Strings[r.Source.EntryIndex]) {
 			return fmt.Errorf("JP token fidelity mismatch")
 		}
 	}
@@ -374,11 +380,37 @@ func validateRecordText(corp *Corpus, r Record) error {
 		if err != nil {
 			return fmt.Errorf("EN token decode: %w", err)
 		}
-		if !bytes.Equal(raw, bank.EN.File.TXT2.Strings[r.Source.EntryIndex]) {
+		if !bytes.Equal(raw, bank.EN.File.TXT2.Strings[r.Source.EntryIndex]) &&
+			!isNULTruncationPrefix(raw, bank.EN.File.TXT2.Strings[r.Source.EntryIndex]) {
 			return fmt.Errorf("EN token fidelity mismatch")
 		}
 	}
 	return nil
+}
+
+func recordHasStaleSourceText(corp *Corpus, r Record) bool {
+	bank := findBank(corp, r.Source.Bank)
+	if bank == nil || r.Source.EntryIndex < 0 {
+		return false
+	}
+	idx := r.Source.EntryIndex
+	check := func(encoded *string, original []byte) bool {
+		if encoded == nil {
+			return false
+		}
+		raw, err := msbt.DecodeText(*encoded)
+		if err != nil {
+			return false
+		}
+		return isNULTruncationPrefix(raw, original)
+	}
+	if bank.JP != nil && idx < len(bank.JP.File.TXT2.Strings) && check(r.Text.JP, bank.JP.File.TXT2.Strings[idx]) {
+		return true
+	}
+	if bank.EN != nil && idx < len(bank.EN.File.TXT2.Strings) && check(r.Text.OfficialEN, bank.EN.File.TXT2.Strings[idx]) {
+		return true
+	}
+	return false
 }
 
 func findBank(c *Corpus, name string) *Bank {

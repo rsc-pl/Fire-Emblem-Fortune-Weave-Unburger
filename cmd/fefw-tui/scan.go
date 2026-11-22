@@ -289,6 +289,8 @@ func scanCanonicalContext(ctx context.Context, root string, progress func(scanPr
 		}
 		rec.Files = append(rec.Files, importer.ManifestFile{
 			Path: mf.Path, SHA256: fileSHA, Records: len(sh.Records), Type: typ,
+			AcceptedPrevious: mf.AcceptedPrevious,
+			Extra:            mf.Extra,
 		})
 		rec.Counts.Files++
 		res.Files++

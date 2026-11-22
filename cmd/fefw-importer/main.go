@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -37,6 +38,15 @@ func main() {
 	overwrite := fs.Bool("overwrite-unreviewed", false, "allow replacing existing all-UNREVIEWED shards")
 	skipRT := fs.Bool("skip-roundtrip", false, "skip the all-bank roundtrip proof (not recommended)")
 	freshImport := fs.Bool("fresh-import", false, "validate as a fresh source import: reject reviewed records and non-null real_en")
+	edition := fs.String("edition", string(importer.EditionHonorifics), "patch edition: honorifics or no-honorifics")
+	patchOut := fs.String("output", "", "patch output directory (default: .local/work/patch-build/<edition>)")
+	patchDist := fs.String("dist", importer.DefaultPatchDistDir(cfg), "final archive directory (default: .local/dist)")
+	patchOverlay := fs.String("overlay", "", "no-honorifics overlay path (default: translations/variants/no-honorifics.json)")
+	patchLayout := fs.String("layout", importer.PatchLayoutLayeredFS, "patch layout: layeredfs or atmosphere")
+	buildVersion := fs.String("build-version", importer.DefaultPatchVersion, "patch build version")
+	targetVersion := fs.String("target-version", "UNKNOWN", "recorded target game version (never inferred)")
+	noUndub := fs.Bool("no-undub", false, "build without the default Japanese-voice (undub) exefs and romfs patches")
+	fps := fs.Bool("fps", false, "opt in: also build the separate 60 FPS timing IPS and FPS archive (default off)")
 	_ = fs.Parse(os.Args[2:])
 	cfg.DryRun = *dryRun
 	cfg.Recompress = *recompress
@@ -58,6 +68,8 @@ func main() {
 		runImport(cfg, *overwrite, *skipRT)
 	case "validate":
 		runValidate(cfg, *freshImport)
+	case "patch":
+		runPatch(cfg, *edition, *patchOut, *patchDist, *patchOverlay, *patchLayout, *buildVersion, *targetVersion, *noUndub, *fps)
 	case "consumer-map":
 		if err := importer.WriteRuntimeConsumerMap(cfg); err != nil {
 			fatal(err)
@@ -84,6 +96,9 @@ commands:
   import       build canonical shards and manifest (use --dry-run first)
   all          inventory + roundtrip + import + private reports
   validate     validate shard schema, manifest, IDs and text fidelity
+  patch        synchronize the canonical manifest, then build one edition
+               (final archives are written directly to .local/dist; pass
+               --fps to add the separate opt-in 60 FPS IPS and FPS archive)
   consumer-map write RUNTIME_CONSUMER_MAP.json (UNKNOWN_NOT_TESTED)
   hash <path>  print SHA-256 and size for files/directories
   doctor       report local toolchain and source presence
@@ -248,6 +263,112 @@ func runValidate(cfg importer.Config, freshImport bool) {
 		fmt.Println("  ERROR:", e)
 	}
 	if rep.Status != "PASS" {
+		os.Exit(1)
+	}
+}
+
+func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, buildVersion, targetVersion string, noUndub, fps bool) {
+	opt := importer.PatchOptions{
+		Config:        cfg,
+		Edition:       importer.EnglishEdition(edition),
+		OutputDir:     outDir,
+		DistDir:       distDir,
+		OverlayPath:   overlay,
+		Layout:        layout,
+		BuildVersion:  buildVersion,
+		TargetVersion: targetVersion,
+		NoUndub:       noUndub,
+		BuildFPS:      fps,
+	}
+	if cfg.DryRun {
+		pre, err := importer.PatchPreflight(opt)
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Printf("patch preflight: edition=%s output=%s dist=%s mod_root=%s sources=%t ledger=%t overlay=%t\n",
+			pre.Edition, pre.OutputDir, pre.DistDir, pre.ModRoot, pre.SourcesStaged, pre.LedgerPresent, pre.OverlayPresent)
+		if pre.ZipPath != "" {
+			fmt.Printf("patch archive: %s\n", pre.ZipPath)
+		}
+		for _, e := range pre.Errors {
+			fmt.Println("  ERROR:", e)
+		}
+		for _, w := range pre.Warnings {
+			fmt.Println("  WARNING:", w)
+		}
+		if pre.HasBlockingError() {
+			os.Exit(1)
+		}
+		return
+	}
+	lastStage := ""
+	res, err := importer.BuildPatch(context.Background(), opt, func(p importer.PatchProgress) {
+		if p.Stage != lastStage || p.Stage == "manifest" {
+			if p.Detail != "" {
+				fmt.Printf("[%s] %s\n", p.Stage, p.Detail)
+			} else {
+				fmt.Printf("[%s]\n", p.Stage)
+			}
+			lastStage = p.Stage
+		}
+	})
+	if err != nil {
+		fatal(err)
+	}
+	if res == nil {
+		fatal(fmt.Errorf("patch build returned no result"))
+	}
+	fmt.Printf("patch: %s  edition=%s  output=%s\n", res.Status, res.Edition, res.OutputDir)
+	fmt.Printf("mod version: %s\n", res.ModVersion)
+	fmt.Printf("dist: %s\n", res.DistDir)
+	fmt.Printf("manifest: %s (%s)\n", res.ManifestPath, res.ManifestSHA)
+	if res.ZipPath != "" {
+		fmt.Printf("deliverable: %s (%s, %d bytes)\n", res.ZipPath, res.ZipSHA, res.ZipSize)
+	}
+	if res.ExeFSArchivePath != "" {
+		fmt.Printf("deliverable: %s (%s, %d bytes)\n", res.ExeFSArchivePath, res.ExeFSArchiveSHA, res.ExeFSArchiveSize)
+	}
+	if res.ManifestDistPath != "" {
+		fmt.Printf("deliverable: %s (%s)\n", res.ManifestDistPath, res.ManifestDistSHA)
+	}
+	if res.FPS60ArchivePath != "" {
+		fmt.Printf("deliverable: %s (%s, %d bytes)\n", res.FPS60ArchivePath, res.FPS60ArchiveSHA, res.FPS60ArchiveSize)
+	}
+	if res.FPS60Path != "" {
+		fmt.Printf("deliverable: %s (%s, %d bytes)\n", res.FPS60Path, res.FPS60SHA, res.FPS60Size)
+	}
+	if res.ExeFSPath == "" {
+		fmt.Printf("undub: disabled for this build\n")
+	} else {
+		fmt.Printf("undub: %s (build %s)\n", res.ExeFSPath, res.ExeFSBuildID)
+	}
+	fmt.Printf("manifest sync: %s changed=%t touched=%d sha=%s\n",
+		res.ManifestSyncStatus, res.ManifestSyncChanged, res.ManifestSyncTouched, res.ManifestSyncSHA)
+	fmt.Printf("records: %d composed  %d changed  %d unchanged  %d not emitted\n",
+		res.Records, res.Changed, res.Unchanged, res.NotEmitted)
+	fmt.Printf("files: %d written  %d reused  %d stale removed\n", res.Files, res.ReusedFiles, res.StaleRemoved)
+	if res.ExeFSPath != "" {
+		fmt.Printf("exefs: %s (%s, %d bytes, build %s)\n", res.ExeFSPath, res.ExeFSSHA, res.ExeFSSize, res.ExeFSBuildID)
+		fmt.Printf("exefs archive: %s (%s)\n", res.ExeFSArchivePath, res.ExeFSArchiveSHA)
+	} else {
+		fmt.Printf("exefs: disabled\n")
+	}
+	if res.RomFSVoicePath != "" {
+		fmt.Printf("romfs voice: %s (%s, %d bytes, %d/%d mapped)\n",
+			res.RomFSVoicePath, res.RomFSVoiceSHA, res.RomFSVoiceSize,
+			res.RomFSVoiceMapped, res.RomFSVoiceEntries)
+	} else {
+		fmt.Printf("romfs voice: disabled\n")
+	}
+	fmt.Printf("runtime: loader=%s in_game=%s release_ready=false\n",
+		res.Validation.LoaderConfirmed, res.Validation.InGameConfirmed)
+	for _, e := range res.Errors {
+		fmt.Println("  ERROR:", e)
+	}
+	for _, w := range res.Warnings {
+		fmt.Println("  WARNING:", w)
+	}
+	if !res.OK() {
 		os.Exit(1)
 	}
 }

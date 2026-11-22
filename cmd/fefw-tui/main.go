@@ -45,9 +45,9 @@ flags:
   --help          print this help and exit
 
 The console never writes to translations, sources, reports or editorial
-documents. BUILD PATCH writes only to the output directory selected in its
-setup screen; its output is marked TEST / INCOMPLETE. Key bindings are shown
-in the footer and with '?'.
+documents. BUILD PATCH writes its build tree to the output directory selected
+in its setup screen and its final archives to .local/dist; its output is
+marked TEST / INCOMPLETE. Key bindings are shown in the footer and with '?'.
 
 environment:
   NO_COLOR        disable ANSI colour

@@ -8,10 +8,104 @@ import (
 )
 
 // Manifest is the universal release-builder-compatible translations manifest.
+//
+// Extra preserves top-level release metadata that this importer does not
+// model, so a manifest recomputation never silently drops an unknown field.
 type Manifest struct {
-	SchemaVersion int            `json:"schema_version"`
-	Counts        ManifestCounts `json:"counts"`
-	Files         []ManifestFile `json:"files"`
+	SchemaVersion int                        `json:"schema_version"`
+	Counts        ManifestCounts             `json:"counts"`
+	Files         []ManifestFile             `json:"files"`
+	Extra         map[string]json.RawMessage `json:"-"`
+}
+
+var manifestKnownKeys = map[string]bool{
+	"schema_version": true, "counts": true, "files": true,
+}
+
+// UnmarshalJSON keeps unknown top-level manifest metadata in Extra.
+func (m *Manifest) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	type plain Manifest
+	var p plain
+	if v, ok := raw["schema_version"]; ok {
+		if err := json.Unmarshal(v, &p.SchemaVersion); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["counts"]; ok {
+		if err := json.Unmarshal(v, &p.Counts); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["files"]; ok {
+		if err := json.Unmarshal(v, &p.Files); err != nil {
+			return err
+		}
+	}
+	for k, v := range raw {
+		if manifestKnownKeys[k] {
+			continue
+		}
+		if p.Extra == nil {
+			p.Extra = map[string]json.RawMessage{}
+		}
+		p.Extra[k] = append(json.RawMessage(nil), v...)
+	}
+	*m = Manifest(p)
+	return nil
+}
+
+// MarshalJSON writes the known top-level fields in their published order and
+// appends preserved unknown metadata in sorted key order.
+func (m Manifest) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	writeJSONField := func(name string, v any, first bool) error {
+		if !first {
+			buf.WriteByte(',')
+		}
+		k, err := json.Marshal(name)
+		if err != nil {
+			return err
+		}
+		buf.Write(k)
+		buf.WriteByte(':')
+		val, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		buf.Write(val)
+		return nil
+	}
+	if err := writeJSONField("schema_version", m.SchemaVersion, true); err != nil {
+		return nil, err
+	}
+	if err := writeJSONField("counts", m.Counts, false); err != nil {
+		return nil, err
+	}
+	if err := writeJSONField("files", m.Files, false); err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(m.Extra))
+	for k := range m.Extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		buf.WriteByte(',')
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(m.Extra[k])
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // ManifestCounts mirrors the counts object produced by the release builder.
@@ -28,11 +122,144 @@ type ManifestCounts struct {
 }
 
 // ManifestFile is one shard entry.
+//
+// AcceptedPrevious and Extra are release-tooling metadata carried by the
+// published manifest. They are not derived from shard bytes, so a manifest
+// recomputation must copy them from the previous manifest instead of dropping
+// them. Extra preserves any field this importer does not yet model.
 type ManifestFile struct {
-	Path    string `json:"path"`
-	SHA256  string `json:"sha256"`
-	Records int    `json:"records"`
-	Type    string `json:"type"`
+	Path             string                     `json:"path"`
+	SHA256           string                     `json:"sha256"`
+	Records          int                        `json:"records"`
+	Type             string                     `json:"type"`
+	AcceptedPrevious []string                   `json:"accepted_previous,omitempty"`
+	Extra            map[string]json.RawMessage `json:"-"`
+}
+
+var manifestFileKnownKeys = map[string]bool{
+	"path": true, "sha256": true, "records": true, "type": true,
+	"accepted_previous": true,
+}
+
+// UnmarshalJSON keeps unknown per-file manifest metadata in Extra so a later
+// recomputation can write it back unchanged.
+func (f *ManifestFile) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	type plain ManifestFile
+	var p plain
+	if v, ok := raw["path"]; ok {
+		if err := json.Unmarshal(v, &p.Path); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["sha256"]; ok {
+		if err := json.Unmarshal(v, &p.SHA256); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["records"]; ok {
+		if err := json.Unmarshal(v, &p.Records); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["type"]; ok {
+		if err := json.Unmarshal(v, &p.Type); err != nil {
+			return err
+		}
+	}
+	if v, ok := raw["accepted_previous"]; ok {
+		if err := json.Unmarshal(v, &p.AcceptedPrevious); err != nil {
+			return err
+		}
+	}
+	for k, v := range raw {
+		if manifestFileKnownKeys[k] {
+			continue
+		}
+		if p.Extra == nil {
+			p.Extra = map[string]json.RawMessage{}
+		}
+		p.Extra[k] = append(json.RawMessage(nil), v...)
+	}
+	*f = ManifestFile(p)
+	return nil
+}
+
+// MarshalJSON writes the known fields in their published order and appends any
+// preserved unknown metadata in sorted key order, so identical inputs produce
+// identical bytes.
+func (f ManifestFile) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	writeJSONField := func(name string, v any, first bool) error {
+		if !first {
+			buf.WriteByte(',')
+		}
+		k, err := json.Marshal(name)
+		if err != nil {
+			return err
+		}
+		buf.Write(k)
+		buf.WriteByte(':')
+		val, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		buf.Write(val)
+		return nil
+	}
+	if err := writeJSONField("path", f.Path, true); err != nil {
+		return nil, err
+	}
+	if err := writeJSONField("sha256", f.SHA256, false); err != nil {
+		return nil, err
+	}
+	if err := writeJSONField("records", f.Records, false); err != nil {
+		return nil, err
+	}
+	if err := writeJSONField("type", f.Type, false); err != nil {
+		return nil, err
+	}
+	if len(f.AcceptedPrevious) > 0 {
+		if err := writeJSONField("accepted_previous", f.AcceptedPrevious, false); err != nil {
+			return nil, err
+		}
+	}
+	keys := make([]string, 0, len(f.Extra))
+	for k := range f.Extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		buf.WriteByte(',')
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(f.Extra[k])
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+// cloneManifestMetadata returns a deep copy of the release-tooling metadata
+// attached to one manifest entry.
+func (f ManifestFile) cloneManifestMetadata() ManifestFile {
+	out := ManifestFile{
+		AcceptedPrevious: append([]string(nil), f.AcceptedPrevious...),
+	}
+	if f.Extra != nil {
+		out.Extra = make(map[string]json.RawMessage, len(f.Extra))
+		for k, v := range f.Extra {
+			out.Extra[k] = append(json.RawMessage(nil), v...)
+		}
+	}
+	return out
 }
 
 // ImportResult is the complete in-memory result of an import build.

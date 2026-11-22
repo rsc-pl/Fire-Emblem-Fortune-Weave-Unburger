@@ -85,6 +85,8 @@ type Model struct {
 	patchOutputBefore string
 	patchAutoOut      bool
 	patchEditing      bool
+	patchUndub        bool
+	patchFPS          bool
 	patchConfirm      bool
 	patchPre          *importer.PatchPreflightReport
 	patchPreErr       string
@@ -161,6 +163,8 @@ func newModel(root string, man *importer.Manifest, manSHA, manErr string, opts u
 
 	m.patchEdition = importer.EditionHonorifics
 	m.patchAutoOut = true
+	m.patchUndub = true
+	m.patchFPS = false
 	m.patchOutput = textinput.New()
 	m.patchOutput.Prompt = "output "
 	m.patchOutput.Placeholder = importer.DefaultPatchOutputDir(importer.DefaultConfig(), importer.EditionHonorifics)

@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"fefw/internal/msbt"
 	"fefw/internal/zstd"
@@ -30,8 +29,13 @@ const (
 
 	PatchManifestName   = "BUILD_MANIFEST.json"
 	patchDistDir        = "dist"
+	patchDistRel        = ".local/dist"
 	patchModHonorifics  = "FEFW-UNBURGER-Honorifics"
 	patchModNoHonorific = "FEFW-UNBURGER-No-Honorifics"
+	// patchFPSModRoot is the dedicated mod folder for the opt-in FPS IPS. The
+	// emulator collects patches from every mod folder, so this folder can sit
+	// beside the edition folder without replacing its undub voice IPS.
+	patchFPSModRoot     = "FEFW-FPS60"
 	patchCacheVersion   = "fefw-msbt-bank-cache-v1"
 	DefaultPatchVersion = "fefw-patch-v1"
 )
@@ -59,7 +63,46 @@ type PatchOptions struct {
 	// or hashes; when the game version is not authenticated the caller passes
 	// "UNKNOWN".
 	TargetVersion string
+	// DistDir is the project-relative directory that receives every final
+	// user-facing build artifact (ZIP archives, the manifest copy and the
+	// optional FPS artifact). It defaults to .local/dist. The directory is
+	// separate from OutputDir so a deliverable is never buried inside a
+	// per-edition build tree.
+	DistDir string
+	// NoUndub disables the default Japanese-voice (undub) delivery: both the
+	// version-locked exefs/main patch and the RomFS voice path table. A normal
+	// build leaves this false and fails closed when either source is missing or
+	// does not match its recorded identity.
+	NoUndub bool
+	// BuildFPS is the explicit opt-in for the 60 Hz timing patch. It is false
+	// for every default build. When true, the build adds one standalone,
+	// build-id-locked FPS IPS and one separate FPS mod-folder archive to
+	// DistDir. The artifact is never merged into the edition ZIP or the
+	// edition's mod tree, so a default build contains no FPS record at all.
+	BuildFPS bool
+	// SkipVoiceExeFSPatch disables the version-locked exefs/main voice patch.
+	// It exists only for hermetic unit-test fixtures that have no executable;
+	// production callers must leave it false so a missing or updated
+	// executable fails closed.
+	SkipVoiceExeFSPatch bool `json:"-"`
+	// SkipVoiceRomFSPatch disables the romfs voice-path table overlay. It
+	// exists only for hermetic unit-test fixtures without Sound/V_*.bin;
+	// production callers must leave it false so a missing or changed table
+	// fails closed.
+	SkipVoiceRomFSPatch bool `json:"-"`
 }
+
+// buildVoiceExeFSPatchForBuild is the default voice-patch producer. It exists
+// as an indirection so packaging tests can exercise the default undub path
+// without the private executable; production always uses BuildVoiceExeFSPatch.
+var buildVoiceExeFSPatchForBuild = BuildVoiceExeFSPatch
+
+// buildFPSExeFSPatchForBuild is the FPS producer used only by the opt-in
+// packaging path. Packaging tests replace it with the pinned 139-byte image so
+// the artifact and archive layout can be exercised without the private
+// executable; production always uses BuildFPS60ExeFSPatch, which authenticates
+// the image and the exact artifact SHA-256.
+var buildFPSExeFSPatchForBuild = BuildFPS60ExeFSPatch
 
 // PatchProgress is one observable stage of a patch build.
 type PatchProgress struct {
@@ -73,6 +116,7 @@ type PatchProgress struct {
 type PatchFile struct {
 	Path                   string `json:"path"`
 	Bank                   string `json:"bank"`
+	Format                 string `json:"format,omitempty"` // empty = msbt.zst for legacy manifests
 	Records                int    `json:"records"`
 	ChangedRecords         int    `json:"changed_records"`
 	DecompressedSHA256     string `json:"decompressed_sha256"`
@@ -114,6 +158,10 @@ type PatchComposition struct {
 	Fallbacks    int `json:"safety_fallbacks"`
 	Overrides    int `json:"no_honorifics_overrides"`
 	Empty        int `json:"emitted_empty"`
+	// OfficialTextRepairs counts canonical jp/official_en values that were
+	// truncated at an embedded NUL by an older importer and were restored from
+	// the authenticated source before composition.
+	OfficialTextRepairs int `json:"official_text_repairs"`
 }
 
 // PatchPackage describes the ready-to-extract archive beside the mod tree.
@@ -147,6 +195,7 @@ type PatchManifest struct {
 	ReleaseReady         bool             `json:"release_ready"`
 	Edition              EnglishEdition   `json:"edition"`
 	BuildVersion         string           `json:"build_version"`
+	ModVersion           string           `json:"mod_version"`
 	BuildID              string           `json:"build_id"`
 	TargetVersion        string           `json:"target_version"`
 	Layout               string           `json:"layout"`
@@ -155,6 +204,8 @@ type PatchManifest struct {
 	Composition          PatchComposition `json:"composition"`
 	Files                []PatchFile      `json:"files"`
 	Package              *PatchPackage    `json:"package,omitempty"`
+	ExeFS                *ExeFSVoicePatch `json:"exefs_patch,omitempty"`
+	RomFSVoice           *VoiceTablePatch `json:"romfs_voice,omitempty"`
 	Validation           PatchValidation  `json:"validation"`
 	TotalCompressedBytes int64            `json:"total_compressed_bytes"`
 	TotalDecompressed    int64            `json:"total_decompressed_bytes"`
@@ -166,7 +217,9 @@ type PatchResult struct {
 	SchemaVersion int            `json:"schema_version"`
 	Status        string         `json:"status"`
 	Edition       EnglishEdition `json:"edition"`
+	ModVersion    string         `json:"mod_version"`
 	OutputDir     string         `json:"output_dir"`
+	DistDir       string         `json:"dist_dir"`
 	ManifestPath  string         `json:"manifest_path"`
 	ManifestSHA   string         `json:"manifest_sha256,omitempty"`
 
@@ -180,6 +233,7 @@ type PatchResult struct {
 	Fallbacks      int   `json:"safety_fallbacks"`
 	Overrides      int   `json:"no_honorifics_overrides"`
 	Empty          int   `json:"emitted_empty"`
+	OfficialRepair int   `json:"official_text_repairs"`
 	Files          int   `json:"files"`
 	ReusedFiles    int   `json:"reused_files"`
 	StaleRemoved   int   `json:"stale_files_removed"`
@@ -196,6 +250,48 @@ type PatchResult struct {
 	ZipSize    int64  `json:"zip_size,omitempty"`
 	ZipEntries int    `json:"zip_entries,omitempty"`
 	ZipReused  bool   `json:"zip_reused,omitempty"`
+
+	ExeFSPath          string   `json:"exefs_patch_path,omitempty"`
+	ExeFSInstall       []string `json:"exefs_install_paths,omitempty"`
+	ExeFSSHA           string   `json:"exefs_patch_sha256,omitempty"`
+	ExeFSSize          int64    `json:"exefs_patch_size,omitempty"`
+	ExeFSBuildID       string   `json:"exefs_build_id,omitempty"`
+	ExeFSArchiveName   string   `json:"exefs_archive_name,omitempty"`
+	ExeFSArchivePath   string   `json:"exefs_archive_path,omitempty"`
+	ExeFSArchiveSHA    string   `json:"exefs_archive_sha256,omitempty"`
+	ExeFSArchiveSize   int64    `json:"exefs_archive_size,omitempty"`
+	RomFSVoicePath     string   `json:"romfs_voice_path,omitempty"`
+	RomFSVoiceSHA      string   `json:"romfs_voice_sha256,omitempty"`
+	RomFSVoiceSize     int64    `json:"romfs_voice_size,omitempty"`
+	RomFSVoiceMapped   int      `json:"romfs_voice_mapped"`
+	RomFSVoiceUnmapped int      `json:"romfs_voice_unmapped"`
+	RomFSVoiceEntries  int      `json:"romfs_voice_entries"`
+
+	// Opt-in 60 Hz artifacts. All are final deliverables and land directly in
+	// DistDir, separately from the edition ZIP. They stay empty for a default
+	// build.
+	FPS60Path        string `json:"fps60_path,omitempty"`
+	FPS60SHA         string `json:"fps60_sha256,omitempty"`
+	FPS60Size        int64  `json:"fps60_size,omitempty"`
+	FPS60ArchiveName string `json:"fps60_archive_name,omitempty"`
+	FPS60ArchivePath string `json:"fps60_archive_path,omitempty"`
+	FPS60ArchiveSHA  string `json:"fps60_archive_sha256,omitempty"`
+	FPS60ArchiveSize int64  `json:"fps60_archive_size,omitempty"`
+
+	// ManifestDistPath is the user-facing copy of BUILD_MANIFEST.json placed
+	// directly in DistDir with a distinct name. The build-tree manifest stays
+	// the authoritative record; this copy exists so every final deliverable is
+	// in one directory.
+	ManifestDistPath string `json:"manifest_dist_path,omitempty"`
+	ManifestDistSHA  string `json:"manifest_dist_sha256,omitempty"`
+
+	// Manifest sync outcome. The canonical manifest is reconciled with the
+	// working-tree shards before any bank is rebuilt, so a manual real_en edit
+	// never requires manual manifest regeneration.
+	ManifestSyncStatus  string `json:"manifest_sync_status,omitempty"`
+	ManifestSyncChanged bool   `json:"manifest_sync_changed"`
+	ManifestSyncTouched int    `json:"manifest_sync_touched"`
+	ManifestSyncSHA     string `json:"manifest_sync_sha256,omitempty"`
 
 	Validation PatchValidation `json:"validation"`
 
@@ -222,7 +318,9 @@ func (r *PatchResult) OK() bool { return r != nil && r.Status == "PASS" }
 // build starts. Full source hashing and text validation happen in BuildPatch.
 type PatchPreflightReport struct {
 	Edition          EnglishEdition `json:"edition"`
+	ModVersion       string         `json:"mod_version"`
 	OutputDir        string         `json:"output_dir"`
+	DistDir          string         `json:"dist_dir"`
 	OutputExists     bool           `json:"output_exists"`
 	OutputOwned      bool           `json:"output_owned"`
 	OutputFiles      int            `json:"output_files"`
@@ -302,9 +400,56 @@ func PatchModRoot(edition EnglishEdition, layout, titleID string) (string, error
 	}
 }
 
+// DefaultPatchDistDir returns the project-relative directory that receives
+// every final user-facing artifact. It is git-ignored as part of .local/ and is
+// intentionally outside the per-edition build tree.
+func DefaultPatchDistDir(cfg Config) string {
+	return filepath.ToSlash(filepath.Join(".local", "dist"))
+}
+
 // PatchArchiveName returns the stable, human-readable ZIP name for one edition.
-func PatchArchiveName(edition EnglishEdition, buildVersion string) string {
-	return PatchModDir(edition) + "-" + sanitizePatchVersion(buildVersion) + ".zip"
+// The name carries the edition, the patch build version and the recorded game
+// target version so two editions and two game builds never collide. An
+// unauthenticated game version is spelled UNKNOWN instead of being guessed.
+func PatchArchiveName(edition EnglishEdition, buildVersion, targetVersion string) string {
+	return PatchModDir(edition) + "-build-" + sanitizePatchVersion(buildVersion) +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+}
+
+// PatchExeFSArchiveName returns the ready-to-extract ExeFS-patch archive name.
+func PatchExeFSArchiveName(edition EnglishEdition, buildVersion, targetVersion string) string {
+	return PatchModDir(edition) + "-exefs-patches-build-" + sanitizePatchVersion(buildVersion) +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+}
+
+// PatchFPSModDir returns the dedicated mod folder that carries only the
+// opt-in FPS IPS. The emulator collects patches from every mod folder, so this
+// folder stays separate from both edition folders.
+func PatchFPSModDir() string {
+	return patchFPSModRoot
+}
+
+// PatchFPSArchiveName returns the name of the separate, opt-in FPS archive.
+// The FPS artifact is edition-independent: both editions share the same
+// build-id-locked timing patch, so a second opt-in build reuses the same file.
+func PatchFPSArchiveName(buildVersion, targetVersion string) string {
+	return "FEFW-UNBURGER-FPS60-patches-build-" + sanitizePatchVersion(buildVersion) +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+}
+
+// PatchFPSIPSName returns the standalone FPS IPS name placed directly in the
+// dist directory. The build id is the same identity the runtime reports; the
+// FPS60 prefix keeps it clearly distinct from the undub voice IPS.
+func PatchFPSIPSName(buildID string) string {
+	return "FEFW-UNBURGER-FPS60-" + strings.ToUpper(strings.TrimSpace(buildID)) + ".ips"
+}
+
+// PatchManifestDistName returns the user-facing copy name of the edition patch
+// manifest. It is written directly in DistDir so every final build record and
+// deliverable shares one location.
+func PatchManifestDistName(edition EnglishEdition, buildVersion, targetVersion string) string {
+	return PatchModDir(edition) + "-build-" + sanitizePatchVersion(buildVersion) +
+		"-game-" + sanitizePatchVersion(targetVersion) + "-BUILD_MANIFEST.json"
 }
 
 func sanitizePatchVersion(v string) string {
@@ -342,11 +487,14 @@ func DefaultPatchCacheDir(cfg Config, edition EnglishEdition) string {
 type normalizedPatchOptions struct {
 	PatchOptions
 	projectRoot string
+	modVersion  string
 	outputAbs   string
 	outputDisp  string
 	overlayAbs  string
 	cacheAbs    string
 	cacheDisp   string
+	distAbs     string
+	distDisp    string
 }
 
 func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
@@ -418,6 +566,10 @@ func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
 	if opt.TargetVersion == "" {
 		opt.TargetVersion = "UNKNOWN"
 	}
+	if opt.NoUndub {
+		opt.SkipVoiceExeFSPatch = true
+		opt.SkipVoiceRomFSPatch = true
+	}
 
 	cache := opt.CacheDir
 	if cache == "" {
@@ -437,14 +589,49 @@ func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
 	if rel, relErr := filepath.Rel(root, cache); relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		cacheDisp = filepath.ToSlash(rel)
 	}
+
+	dist := opt.DistDir
+	if dist == "" {
+		dist = DefaultPatchDistDir(cfg)
+	}
+	if !filepath.IsAbs(dist) {
+		dist = filepath.Join(root, dist)
+	}
+	dist, err = filepath.Abs(dist)
+	if err != nil {
+		return nil, fmt.Errorf("dist directory: %w", err)
+	}
+	dist = filepath.Clean(dist)
+	if err := checkPatchDistLocation(root, cfg, dist); err != nil {
+		return nil, err
+	}
+	distRel, relErr := filepath.Rel(root, dist)
+	if relErr != nil || distRel == ".." || strings.HasPrefix(distRel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("dist directory must be inside the project root")
+	}
+	distDisp := filepath.ToSlash(distRel)
+	if distDisp == "." {
+		return nil, fmt.Errorf("dist directory must not be the project root")
+	}
+
+	// The mod version is a build input read from version.txt. A missing or
+	// invalid version.txt must stop the build before it writes anything; the
+	// builder never invents a version or falls back to a default.
+	modVersion, err := LoadModVersion(root)
+	if err != nil {
+		return nil, fmt.Errorf("mod version: %w", err)
+	}
 	return &normalizedPatchOptions{
 		PatchOptions: opt,
 		projectRoot:  root,
+		modVersion:   modVersion,
 		outputAbs:    out,
 		outputDisp:   disp,
 		overlayAbs:   overlay,
 		cacheAbs:     cache,
 		cacheDisp:    cacheDisp,
+		distAbs:      dist,
+		distDisp:     distDisp,
 	}, nil
 }
 
@@ -477,6 +664,37 @@ func checkPatchOutputLocation(root string, cfg Config, out string) error {
 		}
 		if inside(base, out) {
 			return fmt.Errorf("output directory must not be inside %s", label)
+		}
+	}
+	return nil
+}
+
+func checkPatchDistLocation(root string, cfg Config, dist string) error {
+	inside := func(base, target string) bool {
+		baseAbs, err1 := filepath.Abs(base)
+		targetAbs, err2 := filepath.Abs(target)
+		if err1 != nil || err2 != nil {
+			return false
+		}
+		rel, err := filepath.Rel(baseAbs, targetAbs)
+		if err != nil {
+			return false
+		}
+		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	}
+	if dist == root {
+		return fmt.Errorf("dist directory must not be the project root")
+	}
+	for label, base := range map[string]string{
+		"translations":  cfg.TranslationsDir,
+		"staged source": cfg.SourceRoot,
+		"project .git":  filepath.Join(root, ".git"),
+	} {
+		if base == "" {
+			continue
+		}
+		if inside(base, dist) {
+			return fmt.Errorf("dist directory must not be inside %s", label)
 		}
 	}
 	return nil
@@ -591,10 +809,39 @@ func inspectPatchOutput(out string) (*patchOutputState, error) {
 		st.owned[f.Path] = true
 	}
 	if man.Package != nil && man.Package.Path != "" {
-		if !safePatchRel(man.Package.Path) || !strings.HasPrefix(man.Package.Path, patchDistDir+"/") {
+		if !safePatchRel(man.Package.Path) {
 			return nil, fmt.Errorf("existing manifest contains an unsafe package path: %q", man.Package.Path)
 		}
-		st.owned[man.Package.Path] = true
+		if strings.HasPrefix(man.Package.Path, patchDistDir+"/") {
+			// Legacy build: the archive lived inside the per-edition tree and
+			// is owned by that tree's previous manifest.
+			st.owned[man.Package.Path] = true
+		}
+		// Current builds keep the archive in a shared dist directory outside
+		// the output tree, so it is not an owned path here.
+	}
+	if man.ExeFS != nil {
+		for _, p := range man.ExeFS.installPaths() {
+			if !safePatchRel(p) {
+				return nil, fmt.Errorf("existing manifest contains an unsafe exefs patch path: %q", p)
+			}
+			st.owned[p] = true
+		}
+		if man.ExeFS.Archive != nil && man.ExeFS.Archive.Path != "" {
+			if !safePatchRel(man.ExeFS.Archive.Path) {
+				return nil, fmt.Errorf("existing manifest contains an unsafe exefs archive path: %q", man.ExeFS.Archive.Path)
+			}
+			if strings.HasPrefix(man.ExeFS.Archive.Path, patchDistDir+"/") {
+				st.owned[man.ExeFS.Archive.Path] = true
+			}
+		}
+	}
+	if man.RomFSVoice != nil {
+		p := man.RomFSVoice.Path
+		if !safePatchRel(p) || p != path.Join(man.ModRoot, voiceTableTarget) {
+			return nil, fmt.Errorf("existing manifest contains an unsafe romfs voice path: %q", p)
+		}
+		st.owned[p] = true
 	}
 	for _, rel := range all {
 		if !st.owned[rel] {
@@ -621,16 +868,18 @@ func PatchPreflight(opt PatchOptions) (*PatchPreflightReport, error) {
 	}
 	rep := &PatchPreflightReport{
 		Edition:         n.Edition,
+		ModVersion:      n.modVersion,
 		OutputDir:       n.outputDisp,
+		DistDir:         n.distDisp,
 		TargetVersion:   n.TargetVersion,
 		ProgramIDStatus: "UNKNOWN",
 		Layout:          n.Layout,
 		TitleID:         "UNKNOWN",
 		TitleIDStatus:   "UNKNOWN",
 	}
-	rep.ZipName = PatchArchiveName(n.Edition, n.BuildVersion)
-	rep.ZipPath = path.Join(n.outputDisp, patchDistDir, rep.ZipName)
-	if _, err := os.Stat(filepath.Join(n.outputAbs, patchDistDir, rep.ZipName)); err == nil {
+	rep.ZipName = PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+	rep.ZipPath = path.Join(n.distDisp, rep.ZipName)
+	if _, err := os.Stat(filepath.Join(n.distAbs, rep.ZipName)); err == nil {
 		rep.ZipExists = true
 	}
 	st, err := inspectPatchOutput(n.outputAbs)
@@ -713,11 +962,19 @@ type patchPlan struct {
 	inventory  *InventoryReport
 	invSHA     string
 
+	// modVersion is the UNBURGER version read from version.txt. versionBank is
+	// the bank whose cached bytes depend on it (empty when the title uses the
+	// compatibility literal).
+	modVersion  string
+	versionBank string
+
 	composition PatchComposition
 	replace     map[string]map[int][]byte
 	changedFile map[string]int
 
-	warnings []string
+	officialRepairs int
+	repairExamples  []string
+	warnings        []string
 }
 
 type builtBank struct {
@@ -744,7 +1001,9 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	res := &PatchResult{
 		SchemaVersion: 1,
 		Edition:       n.Edition,
+		ModVersion:    n.modVersion,
 		OutputDir:     n.outputDisp,
+		DistDir:       n.distDisp,
 		Status:        "FAIL",
 		Layout:        n.Layout,
 		Validation: PatchValidation{
@@ -814,6 +1073,46 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	if len(corp.Banks) == 0 {
 		return fail("load corpus: no message banks were found"), nil
 	}
+	// Reconcile the canonical manifest with the working tree before reading
+	// any record. A manual real_en edit therefore never needs a manual
+	// manifest regeneration, and an immutable-source or overlay violation
+	// fails the build before the manifest is replaced.
+	emit(PatchProgress{Stage: "manifest", Detail: "detecting edited canonical shards"})
+	syncRes, err := SyncCanonicalManifest(ctx, n.Config, corp, n.Edition, n.overlayAbs, func(p ManifestSyncProgress) {
+		detail := p.Detail
+		if p.Stage != "" {
+			detail = p.Stage + ": " + p.Detail
+		}
+		emit(PatchProgress{Stage: "manifest", Done: p.Done, Total: p.Total, Detail: detail})
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return fail("canonical manifest sync: %v", err), nil
+	}
+	res.ManifestSyncStatus = syncRes.Status
+	res.ManifestSyncChanged = syncRes.Changed
+	res.ManifestSyncTouched = len(syncRes.Touched)
+	res.ManifestSyncSHA = syncRes.ManifestSHA256
+	if syncRes.Status != "PASS" {
+		msg := "canonical manifest sync failed"
+		if len(syncRes.Errors) > 0 {
+			msg += ": " + strings.Join(firstErrors(syncRes.Errors, 5), "; ")
+		}
+		return fail("%s", msg), nil
+	}
+	res.Checks["manifest_sync"] = true
+	res.Checks["manifest_schema"] = true
+	if syncRes.Validation == nil || syncRes.Validation.Status != "PASS" {
+		return fail("canonical manifest sync did not produce a passing strict validation"), nil
+	}
+	res.Checks["canonical_validation"] = true
+	res.Checks["text_fidelity"] = syncRes.Validation.Checks["text_fidelity"]
+	if !checkCtx() {
+		return nil, ctx.Err()
+	}
+
 	manPath := filepath.Join(n.Config.TranslationsDir, "manifest.json")
 	manRaw, err := os.ReadFile(manPath)
 	if err != nil {
@@ -826,28 +1125,6 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	if man.SchemaVersion != 1 {
 		return fail("translations/manifest.json: unsupported schema_version %d", man.SchemaVersion), nil
 	}
-	res.Checks["manifest_schema"] = true
-	if !checkCtx() {
-		return nil, ctx.Err()
-	}
-
-	emit(PatchProgress{Stage: "preflight", Detail: "validating canonical shard hashes and text fidelity"})
-	val, err := ValidateOutput(n.Config, corp)
-	if err != nil {
-		return fail("validate canonical corpus: %v", err), nil
-	}
-	if val.Status != "PASS" {
-		msg := "canonical corpus validation failed"
-		if len(val.Errors) > 0 {
-			msg += ": " + strings.Join(firstErrors(val.Errors, 5), "; ")
-		}
-		return fail("%s", msg), nil
-	}
-	res.Checks["canonical_validation"] = true
-	res.Checks["text_fidelity"] = val.Checks["text_fidelity"]
-	if !checkCtx() {
-		return nil, ctx.Err()
-	}
 
 	plan := &patchPlan{
 		normalized:  n,
@@ -857,6 +1134,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		modRoot:     modRoot,
 		inventory:   inv,
 		invSHA:      inventoryDigest(inv),
+		modVersion:  n.modVersion,
 		replace:     map[string]map[int][]byte{},
 		changedFile: map[string]int{},
 	}
@@ -874,6 +1152,17 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	}
 	plan.records = records
 	plan.byBank = byBank
+	repairs, repairExamples, err := repairStaleOfficialText(plan)
+	if err != nil {
+		return fail("repair canonical source text: %v", err), nil
+	}
+	plan.officialRepairs = repairs
+	plan.repairExamples = repairExamples
+	if repairs > 0 {
+		plan.warnings = append(plan.warnings, fmt.Sprintf(
+			"restored %d canonical jp/official_en values truncated at an embedded NUL from the authenticated source (%s); real_en was not modified",
+			repairs, strings.Join(repairExamples, ", ")))
+	}
 	res.Banks = nBanks
 	res.Records = len(records)
 	if !checkCtx() {
@@ -912,6 +1201,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		return fail("compose: %v", err), nil
 	}
 	plan.composition = comp
+	comp.OfficialTextRepairs = plan.officialRepairs
 	res.Records = comp.Records
 	res.Emitted = comp.Emitted
 	res.Changed = comp.Changed
@@ -920,6 +1210,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	res.Fallbacks = comp.Fallbacks
 	res.Overrides = comp.Overrides
 	res.Empty = comp.Empty
+	res.OfficialRepair = comp.OfficialTextRepairs
 	res.ChangedBanks = comp.ChangedBanks
 	res.Warnings = append(res.Warnings, plan.warnings...)
 	res.Checks["record_mapping"] = true
@@ -950,6 +1241,112 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		return nil, ctx.Err()
 	}
 
+	emit(PatchProgress{Stage: "romfs-voice", Detail: "rewriting the English voice path table to Japanese streams"})
+	var voicePatch *VoiceTablePatch
+	if !n.SkipVoiceRomFSPatch {
+		var voiceData []byte
+		voicePatch, voiceData, err = BuildVoiceRomFSTable(n.Config, modRoot)
+		if err != nil {
+			return fail("romfs voice table: %v", err), nil
+		}
+		voiceSHA := shaBytes(voiceData)
+		built[voicePatch.Path] = &builtBank{
+			file: PatchFile{
+				Path:                   voicePatch.Path,
+				Bank:                   "Sound",
+				Format:                 "raw",
+				Records:                0,
+				ChangedRecords:         0,
+				DecompressedSHA256:     voiceSHA,
+				CompressedSHA256:       voiceSHA,
+				CompressedSize:         int64(len(voiceData)),
+				DecompressedSize:       len(voiceData),
+				SourceCompressedSHA256: voicePatch.SourceSHA256,
+			},
+			encoded:  voiceData,
+			compress: voiceData,
+		}
+		res.RomFSVoicePath = path.Join(n.outputDisp, filepath.ToSlash(voicePatch.Path))
+		res.RomFSVoiceSHA = voiceSHA
+		res.RomFSVoiceSize = int64(len(voiceData))
+		res.RomFSVoiceMapped = voicePatch.Mapped
+		res.RomFSVoiceUnmapped = voicePatch.Unmapped
+		res.RomFSVoiceEntries = voicePatch.Entries
+		res.Checks["romfs_voice_table"] = true
+		if voicePatch.Unmapped > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf(
+				"romfs voice table: %d English record(s) without a Japanese counterpart keep their original path (%s)",
+				voicePatch.Unmapped, strings.Join(voicePatch.UnmappedExamples, ", ")))
+		}
+	}
+
+	emit(PatchProgress{Stage: "exefs", Detail: "authenticating exefs/main and building the voice-language patch"})
+	var exefsPatch *ExeFSVoicePatch
+	var exefsData, exefsZip []byte
+	if !n.SkipVoiceExeFSPatch {
+		exefsPatch, exefsData, err = buildVoiceExeFSPatchForBuild(n.Config, modRoot)
+		if err != nil {
+			return fail("exefs voice patch: %v", err), nil
+		}
+		exefsSHA := shaBytes(exefsData)
+		built[exefsPatch.Path] = &builtBank{
+			file: PatchFile{
+				Path:                   exefsPatch.Path,
+				Bank:                   "ExeFS",
+				Format:                 "raw",
+				Records:                0,
+				ChangedRecords:         0,
+				DecompressedSHA256:     exefsSHA,
+				CompressedSHA256:       exefsSHA,
+				CompressedSize:         int64(len(exefsData)),
+				DecompressedSize:       len(exefsData),
+				SourceCompressedSHA256: exefsPatch.SourceSHA,
+			},
+			encoded:  exefsData,
+			compress: exefsData,
+		}
+	}
+
+	var fpsPatch *ExeFSFPSPatch
+	var fpsData, fpsZip []byte
+	var fpsZipName, fpsIPSName string
+	if n.BuildFPS {
+		emit(PatchProgress{Stage: "fps60", Detail: "building the opt-in 60 Hz timing patch"})
+		fpsPatch, fpsData, err = buildFPSExeFSPatchForBuild(n.Config)
+		if err != nil {
+			return fail("fps60 patch: %v", err), nil
+		}
+		if fpsPatch == nil || fpsPatch.FileName == "" ||
+			path.Base(fpsPatch.FileName) != fpsPatch.FileName ||
+			strings.ContainsAny(fpsPatch.FileName, `/\`) || strings.TrimSpace(fpsPatch.BuildID) == "" {
+			return fail("fps60 patch: invalid delivery filename or build id"), nil
+		}
+		if got := shaBytes(fpsData); got != fps60ArtifactSHA256 {
+			return fail("fps60 patch: artifact SHA-256 %s does not match the verified %s", got, fps60ArtifactSHA256), nil
+		}
+		fpsInstall := path.Join(patchFPSModRoot, "exefs", fpsPatch.FileName)
+		fpsFiles := map[string][]byte{fpsInstall: fpsData}
+		fpsZip, err = buildFileSetArchive(fpsFiles)
+		if err != nil {
+			return fail("fps60 package: %v", err), nil
+		}
+		if err := verifyFileSetArchive(fpsZip, fpsFiles); err != nil {
+			return fail("fps60 package verification: %v", err), nil
+		}
+		fpsZipName = PatchFPSArchiveName(n.BuildVersion, n.TargetVersion)
+		fpsIPSName = PatchFPSIPSName(fpsPatch.BuildID)
+		res.FPS60Path = path.Join(n.distDisp, fpsIPSName)
+		res.FPS60SHA = shaBytes(fpsData)
+		res.FPS60Size = int64(len(fpsData))
+		res.FPS60ArchiveName = fpsZipName
+		res.FPS60ArchivePath = path.Join(n.distDisp, fpsZipName)
+		res.FPS60ArchiveSHA = shaBytes(fpsZip)
+		res.FPS60ArchiveSize = int64(len(fpsZip))
+		res.Checks["fps60_patch_verification"] = true
+		res.Warnings = append(res.Warnings,
+			"60 FPS timing patch included as a separate artifact; use it only with a 60 Hz present rate")
+	}
+
 	files := make([]PatchFile, 0, len(built))
 	paths := make([]string, 0, len(built))
 	for p := range built {
@@ -967,12 +1364,48 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	}
 	res.Warnings = sortedUnique(res.Warnings)
 
+	emit(PatchProgress{Stage: "exefs", Detail: "authenticating exefs/main and building the voice-language patch"})
+	if exefsPatch != nil {
+		exefsZipName := PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+		exefsZipRel := path.Join(n.distDisp, exefsZipName)
+		exefsFiles := exefsPatch.fileSet(exefsData)
+		exefsZip, err = buildFileSetArchive(exefsFiles)
+		if err != nil {
+			return fail("exefs package: %v", err), nil
+		}
+		if err := verifyFileSetArchive(exefsZip, exefsFiles); err != nil {
+			return fail("exefs package verification: %v", err), nil
+		}
+		exefsPatch.Archive = &PatchPackage{
+			Format:  "zip",
+			Name:    exefsZipName,
+			Path:    exefsZipRel,
+			Root:    modRoot,
+			SHA256:  shaBytes(exefsZip),
+			Size:    int64(len(exefsZip)),
+			Entries: len(exefsFiles),
+		}
+		res.ExeFSPath = path.Join(n.outputDisp, filepath.ToSlash(exefsPatch.Path))
+		res.ExeFSInstall = append([]string(nil), exefsPatch.InstallPaths...)
+		res.ExeFSSHA = exefsPatch.SHA256
+		res.ExeFSSize = exefsPatch.Size
+		res.ExeFSBuildID = exefsPatch.BuildID
+		res.ExeFSArchiveName = exefsZipName
+		res.ExeFSArchivePath = exefsZipRel
+		res.ExeFSArchiveSHA = exefsPatch.Archive.SHA256
+		res.ExeFSArchiveSize = exefsPatch.Archive.Size
+		res.Checks["exefs_patch_verification"] = true
+		res.Validation.PackageAssembled = true
+	} else {
+		res.Warnings = append(res.Warnings, "exefs voice patch disabled for this build context")
+	}
+
 	var pkg *PatchPackage
 	var zipBytes []byte
 	if len(built) > 0 {
 		emit(PatchProgress{Stage: "package", Detail: "assembling the edition ZIP archive"})
-		zipName := PatchArchiveName(n.Edition, n.BuildVersion)
-		zipRel := path.Join(patchDistDir, zipName)
+		zipName := PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+		zipRel := path.Join(n.distDisp, zipName)
 		zipBytes, err = buildPatchArchive(modRoot, built)
 		if err != nil {
 			return fail("package: %v", err), nil
@@ -990,7 +1423,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 			Entries: len(built),
 		}
 		res.ZipName = zipName
-		res.ZipPath = path.Join(n.outputDisp, filepath.ToSlash(zipRel))
+		res.ZipPath = zipRel
 		res.ZipSHA = pkg.SHA256
 		res.ZipSize = pkg.Size
 		res.ZipEntries = pkg.Entries
@@ -1011,6 +1444,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		ReleaseReady:  false,
 		Edition:       n.Edition,
 		BuildVersion:  n.BuildVersion,
+		ModVersion:    n.modVersion,
 		TargetVersion: n.TargetVersion,
 		Layout:        n.Layout,
 		ModRoot:       modRoot,
@@ -1033,6 +1467,8 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 			TranslationFormat: "fefw-shards-v1",
 		},
 		Composition:          comp,
+		ExeFS:                exefsPatch,
+		RomFSVoice:           voicePatch,
 		Files:                files,
 		Package:              pkg,
 		Validation:           res.Validation,
@@ -1052,24 +1488,84 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		return fail("manifest: %v", err), nil
 	}
 
-	emit(PatchProgress{Stage: "write", Detail: "publishing mod tree, archive and manifest", Done: 0, Total: len(built)})
+	emit(PatchProgress{Stage: "write", Detail: "publishing mod tree, archives and manifest", Done: 0, Total: len(built)})
 	if !checkCtx() {
 		return nil, ctx.Err()
 	}
-	reused, zipReused, stale, err := publishPatch(n.outputAbs, built, zipBytes, pkg, manBytes, st)
+	if pkg != nil && len(zipBytes) > 0 {
+		reusedArchive, err := publishDistArchive(n.distAbs, pkg.Name, zipBytes)
+		if err != nil {
+			return fail("publish dist archive: %v", err), nil
+		}
+		res.ZipReused = reusedArchive
+	}
+	if exefsPatch != nil && exefsPatch.Archive != nil && len(exefsZip) > 0 {
+		if _, err := publishDistArchive(n.distAbs, exefsPatch.Archive.Name, exefsZip); err != nil {
+			return fail("publish dist exefs archive: %v", err), nil
+		}
+	} else {
+		// A same-version build without undub must not leave the previous
+		// exefs-patch delivery behind in the shared dist directory.
+		if err := removeDistArchive(n.distAbs, PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)); err != nil {
+			return fail("remove stale dist exefs archive: %v", err), nil
+		}
+	}
+	if fpsPatch != nil {
+		if _, err := publishDistArchive(n.distAbs, fpsZipName, fpsZip); err != nil {
+			return fail("publish dist fps archive: %v", err), nil
+		}
+		if _, err := publishDistArtifact(n.distAbs, fpsIPSName, fpsData, ".ips"); err != nil {
+			return fail("publish dist fps ips: %v", err), nil
+		}
+	}
+	if pkg == nil {
+		if err := removeDistArchive(n.distAbs, PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)); err != nil {
+			return fail("remove stale dist archive: %v", err), nil
+		}
+	}
+	reused, stale, err := publishPatch(n.outputAbs, built, manBytes, st)
 	if err != nil {
 		return fail("publish: %v", err), nil
 	}
 	res.ReusedFiles = reused
 	res.StaleRemoved = stale
-	res.ZipReused = zipReused
 	res.ManifestPath = path.Join(n.outputDisp, PatchManifestName)
 	res.ManifestSHA = shaBytes(manBytes)
 	res.Checks["atomic_output"] = true
 
+	manifestDistName := PatchManifestDistName(n.Edition, n.BuildVersion, n.TargetVersion)
+	if _, err := publishDistArtifact(n.distAbs, manifestDistName, manBytes, ".json"); err != nil {
+		return fail("publish dist manifest copy: %v", err), nil
+	}
+	res.ManifestDistPath = path.Join(n.distDisp, manifestDistName)
+	res.ManifestDistSHA = shaBytes(manBytes)
+
 	emit(PatchProgress{Stage: "verify", Detail: "verifying published mod tree and archive"})
-	if err := verifyPublishedPatch(n.outputAbs, manifest, built); err != nil {
+	if err := verifyPublishedPatch(n.outputAbs, n.distAbs, n.distDisp, manifest, built); err != nil {
 		return fail("post-build verification: %v", err), nil
+	}
+	publishedManifest, err := os.ReadFile(filepath.Join(n.distAbs, manifestDistName))
+	if err != nil {
+		return fail("post-build manifest copy verification: %v", err), nil
+	}
+	if !bytes.Equal(publishedManifest, manBytes) {
+		return fail("post-build manifest copy differs from the published build manifest"), nil
+	}
+	if fpsPatch != nil {
+		publishedZip, err := os.ReadFile(filepath.Join(n.distAbs, fpsZipName))
+		if err != nil {
+			return fail("post-build fps archive verification: %v", err), nil
+		}
+		if !bytes.Equal(publishedZip, fpsZip) {
+			return fail("post-build fps archive differs from the built plan"), nil
+		}
+		publishedIPS, err := os.ReadFile(filepath.Join(n.distAbs, fpsIPSName))
+		if err != nil {
+			return fail("post-build fps ips verification: %v", err), nil
+		}
+		if !bytes.Equal(publishedIPS, fpsData) {
+			return fail("post-build fps ips differs from the built plan"), nil
+		}
 	}
 	res.Checks["post_build_verification"] = true
 
@@ -1109,9 +1605,14 @@ func inventoryDigest(inv *InventoryReport) string {
 }
 
 func patchBuildID(m *PatchManifest) string {
+	exefsSHA := ""
+	if m.ExeFS != nil {
+		exefsSHA = m.ExeFS.SHA256
+	}
 	input := struct {
 		Edition       EnglishEdition   `json:"edition"`
 		BuildVersion  string           `json:"build_version"`
+		ModVersion    string           `json:"mod_version"`
 		TargetVersion string           `json:"target_version"`
 		Layout        string           `json:"layout"`
 		ModRoot       string           `json:"mod_root"`
@@ -1121,9 +1622,11 @@ func patchBuildID(m *PatchManifest) string {
 		Composition   PatchComposition `json:"composition"`
 		Files         []PatchFile      `json:"files"`
 		Package       *PatchPackage    `json:"package,omitempty"`
+		ExeFSSHA      string           `json:"exefs_sha256,omitempty"`
 	}{
 		Edition:       m.Edition,
 		BuildVersion:  m.BuildVersion,
+		ModVersion:    m.ModVersion,
 		TargetVersion: m.TargetVersion,
 		Layout:        m.Layout,
 		ModRoot:       m.ModRoot,
@@ -1133,6 +1636,7 @@ func patchBuildID(m *PatchManifest) string {
 		Composition:   m.Composition,
 		Files:         m.Files,
 		Package:       m.Package,
+		ExeFSSHA:      exefsSHA,
 	}
 	b, _ := marshalDeterministic(input)
 	return shaBytes(b)[:16]
@@ -1225,6 +1729,93 @@ func loadPatchRecords(cfg Config, man *Manifest) ([]Record, map[string][]Record,
 	return records, byBank, nil
 }
 
+// repairStaleOfficialText replaces canonical jp/official_en values that an
+// older importer truncated at the first embedded NUL. LMS control tags may
+// contain NUL bytes in their parameter data; the authenticated source string is
+// authoritative for these source-derived fields. real_en is never modified.
+//
+// The repair is explicit and counted; it is not a silent rewrite. If a
+// canonical value is neither equal to the source nor a truncation prefix of it,
+// the later fidelity validation fails closed.
+func repairStaleOfficialText(plan *patchPlan) (int, []string, error) {
+	var repairs int
+	var examples []string
+	repair := func(encoded *string, original []byte) (bool, error) {
+		if encoded == nil {
+			return false, nil
+		}
+		decoded, err := msbt.DecodeText(*encoded)
+		if err != nil {
+			// Leave the original validation error to fail closed with the
+			// canonical record id attached.
+			return false, nil
+		}
+		if bytes.Equal(decoded, original) {
+			return false, nil
+		}
+		if !isNULTruncationPrefix(decoded, original) {
+			return false, nil
+		}
+		full, _, err := msbt.EncodeText(original)
+		if err != nil {
+			return false, err
+		}
+		*encoded = full
+		return true, nil
+	}
+	for i := range plan.records {
+		rec := &plan.records[i]
+		bank := plan.bankByName[rec.Source.Bank]
+		if bank == nil {
+			continue
+		}
+		idx := rec.Source.EntryIndex
+		if idx < 0 {
+			continue
+		}
+		repaired := false
+		if bank.JP != nil && idx < len(bank.JP.File.TXT2.Strings) {
+			ok, err := repair(rec.Text.JP, bank.JP.File.TXT2.Strings[idx])
+			if err != nil {
+				return repairs, examples, fmt.Errorf("%s: JP: %w", rec.RecordID, err)
+			}
+			repaired = repaired || ok
+		}
+		if bank.EN != nil && idx < len(bank.EN.File.TXT2.Strings) {
+			ok, err := repair(rec.Text.OfficialEN, bank.EN.File.TXT2.Strings[idx])
+			if err != nil {
+				return repairs, examples, fmt.Errorf("%s: USen: %w", rec.RecordID, err)
+			}
+			repaired = repaired || ok
+		}
+		if repaired {
+			repairs++
+			if len(examples) < 5 {
+				examples = append(examples, rec.RecordID)
+			}
+		}
+	}
+	byBank := map[string][]Record{}
+	for _, rec := range plan.records {
+		byBank[rec.Source.Bank] = append(byBank[rec.Source.Bank], rec)
+	}
+	plan.byBank = byBank
+	return repairs, examples, nil
+}
+
+// isNULTruncationPrefix reports whether decoded is exactly the source prefix
+// that ends at the first embedded NUL. A legacy NUL-terminated parser produced
+// exactly this shape.
+func isNULTruncationPrefix(decoded, original []byte) bool {
+	if len(decoded) >= len(original) {
+		return false
+	}
+	if !bytes.Equal(decoded, original[:len(decoded)]) {
+		return false
+	}
+	return original[len(decoded)] == 0
+}
+
 func composePatchPlan(plan *patchPlan, progress func(done, total int, detail string)) (PatchComposition, error) {
 	comp := PatchComposition{Banks: len(plan.bankByName), Records: len(plan.records)}
 	bankNames := make([]string, 0, len(plan.byBank))
@@ -1288,6 +1879,14 @@ func composePatchPlan(plan *patchPlan, progress func(done, total int, detail str
 		if sel.Source == EffectiveFromOverride {
 			comp.Overrides++
 		}
+		resolved, usedVersion, err := ResolveUnburgerTitleText(rec.RecordID, sel.Text, plan.modVersion)
+		if err != nil {
+			return comp, fmt.Errorf("%s: %w", rec.RecordID, err)
+		}
+		if usedVersion {
+			plan.versionBank = rec.Source.Bank
+		}
+		sel.Text = resolved
 		if sel.Text == "" {
 			comp.Empty++
 		}
@@ -1295,11 +1894,10 @@ func composePatchPlan(plan *patchPlan, progress func(done, total int, detail str
 		if err != nil {
 			return comp, fmt.Errorf("%s: effective text: %w", rec.RecordID, err)
 		}
-		if bytes.IndexByte(raw, 0) >= 0 {
-			return comp, fmt.Errorf("%s: effective text contains an embedded NUL", rec.RecordID)
-		}
-		if !utf8.Valid(raw) {
-			return comp, fmt.Errorf("%s: effective text is not valid UTF-8", rec.RecordID)
+		// Embedded NUL bytes are legal inside LMS control-tag parameters and
+		// are delimited by the TXT2 offset table, not by the first NUL.
+		if err := msbt.ValidateTextBytes(raw); err != nil {
+			return comp, fmt.Errorf("%s: effective text: %w", rec.RecordID, err)
 		}
 		bank := plan.bankByName[rec.Source.Bank]
 		idx := rec.Source.EntryIndex
@@ -1458,13 +2056,22 @@ func rebuildPatchBanks(plan *patchPlan, progress func(done, total int, detail st
 			return nil, fmt.Errorf("%s: unsafe output path %q", bankName, rel)
 		}
 
-		cacheKey := patchBankCacheKey(patchCacheVersion, bank.EN.AssetPath, bank.EN.CompressedSHA, replace)
+		// The version read from version.txt participates in the cache key only
+		// for the bank that actually substitutes the title placeholder. A
+		// version change therefore rebuilds the affected System bank and leaves
+		// unrelated banks cached.
+		modVersionKey := ""
+		if plan.versionBank == bankName {
+			modVersionKey = plan.modVersion
+		}
+		cacheKey := patchBankCacheKey(patchCacheVersion, modVersionKey, bank.EN.AssetPath, bank.EN.CompressedSHA, replace)
 		cachePath := filepath.Join(plan.normalized.cacheAbs, cacheKey+".msbt.zst")
 		if compressed, encoded, parsed, ok := readValidatedBankCache(cachePath, bank.EN.File, replace); ok {
 			out[rel] = &builtBank{
 				file: PatchFile{
 					Path:                   rel,
 					Bank:                   bankName,
+					Format:                 "msbt.zst",
 					Records:                len(parsed.TXT2.Strings),
 					ChangedRecords:         len(replace),
 					DecompressedSHA256:     shaBytes(encoded),
@@ -1526,6 +2133,7 @@ func rebuildPatchBanks(plan *patchPlan, progress func(done, total int, detail st
 			file: PatchFile{
 				Path:                   rel,
 				Bank:                   bankName,
+				Format:                 "msbt.zst",
 				Records:                len(outFile.TXT2.Strings),
 				ChangedRecords:         len(replace),
 				DecompressedSHA256:     shaBytes(encoded),
@@ -1544,9 +2152,9 @@ func rebuildPatchBanks(plan *patchPlan, progress func(done, total int, detail st
 	return out, nil
 }
 
-func patchBankCacheKey(version, assetPath, sourceSHA string, replace map[int][]byte) string {
+func patchBankCacheKey(version, modVersion, assetPath, sourceSHA string, replace map[int][]byte) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\n", version, assetPath, sourceSHA)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", version, modVersion, assetPath, sourceSHA)
 	idx := make([]int, 0, len(replace))
 	for i := range replace {
 		idx = append(idx, i)
@@ -1651,7 +2259,7 @@ func verifyRebuiltBank(src, out *msbt.File, replace map[int][]byte) error {
 	return nil
 }
 
-func publishPatch(out string, built map[string]*builtBank, zipData []byte, pkg *PatchPackage, manifestBytes []byte, st *patchOutputState) (reused int, zipReused bool, stale int, err error) {
+func publishPatch(out string, built map[string]*builtBank, manifestBytes []byte, st *patchOutputState) (reused int, stale int, err error) {
 	paths := make([]string, 0, len(built))
 	for p := range built {
 		paths = append(paths, p)
@@ -1659,7 +2267,7 @@ func publishPatch(out string, built map[string]*builtBank, zipData []byte, pkg *
 	sort.Strings(paths)
 
 	if err := os.MkdirAll(out, 0o755); err != nil {
-		return 0, false, 0, err
+		return 0, 0, err
 	}
 	// If publication fails before the manifest is replaced, remove the files
 	// that were newly created by this attempt. Files owned by the previous
@@ -1684,7 +2292,7 @@ func publishPatch(out string, built map[string]*builtBank, zipData []byte, pkg *
 		ok, err := writePatchFile(full, built[p].compress)
 		if err != nil {
 			cleanupNew()
-			return reused, false, 0, fmt.Errorf("%s: %w", p, err)
+			return reused, 0, fmt.Errorf("%s: %w", p, err)
 		}
 		if ok {
 			reused++
@@ -1692,33 +2300,10 @@ func publishPatch(out string, built map[string]*builtBank, zipData []byte, pkg *
 			newFiles = append(newFiles, p)
 		}
 	}
-	if pkg != nil && pkg.Path != "" && len(zipData) > 0 {
-		full := filepath.Join(out, filepath.FromSlash(pkg.Path))
-		existed := false
-		if st == nil || !st.owned[pkg.Path] {
-			if _, statErr := os.Lstat(full); statErr == nil {
-				existed = true
-			}
-		} else {
-			existed = true
-		}
-		ok, err := writePatchFile(full, zipData)
-		if err != nil {
-			cleanupNew()
-			return reused, false, 0, fmt.Errorf("%s: %w", pkg.Path, err)
-		}
-		zipReused = ok
-		if !ok && !existed {
-			newFiles = append(newFiles, pkg.Path)
-		}
-	}
 	if st != nil && st.manifest != nil {
 		keep := map[string]bool{PatchManifestName: true}
 		for _, f := range built {
 			keep[f.file.Path] = true
-		}
-		if pkg != nil && pkg.Path != "" {
-			keep[pkg.Path] = true
 		}
 		for owned := range st.owned {
 			if keep[owned] {
@@ -1726,19 +2311,20 @@ func publishPatch(out string, built map[string]*builtBank, zipData []byte, pkg *
 			}
 			if err := os.Remove(filepath.Join(out, filepath.FromSlash(owned))); err != nil && !os.IsNotExist(err) {
 				cleanupNew()
-				return reused, zipReused, stale, fmt.Errorf("remove stale %s: %w", owned, err)
+				return reused, stale, fmt.Errorf("remove stale %s: %w", owned, err)
 			}
 			stale++
 		}
 		pruneEmptyPatchDirs(out)
 	}
 	// The manifest is the publication point and is always replaced after every
-	// bank file, the archive and stale owned files.
+	// bank file and stale owned file. Archives are published separately in the
+	// shared dist directory before this point.
 	if _, err := writePatchFile(filepath.Join(out, PatchManifestName), manifestBytes); err != nil {
 		cleanupNew()
-		return reused, zipReused, stale, fmt.Errorf("%s: %w", PatchManifestName, err)
+		return reused, stale, fmt.Errorf("%s: %w", PatchManifestName, err)
 	}
-	return reused, zipReused, stale, nil
+	return reused, stale, nil
 }
 
 func pruneEmptyPatchDirs(out string) {
@@ -1758,6 +2344,69 @@ func pruneEmptyPatchDirs(out string) {
 	for _, dir := range dirs {
 		_ = os.Remove(dir)
 	}
+}
+
+// publishDistArchive writes one generated ZIP to the shared dist directory.
+// Only FEFW-generated archive names are accepted so an unexpected path can
+// never overwrite an unrelated file. The write is atomic and byte-identical
+// reruns are reported as reused.
+func publishDistArchive(distAbs, name string, data []byte) (reused bool, err error) {
+	return publishDistArtifact(distAbs, name, data, ".zip")
+}
+
+// publishDistArtifact writes one generated final deliverable (ZIP, IPS or JSON
+// manifest copy) to the shared dist directory. Every generated name starts
+// with FEFW-UNBURGER- and the caller fixes the expected suffix. The write is
+// atomic and byte-identical reruns are reported as reused.
+func publishDistArtifact(distAbs, name string, data []byte, suffix string) (reused bool, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		return false, fmt.Errorf("unsafe dist artifact name %q", name)
+	}
+	if !strings.HasPrefix(name, "FEFW-UNBURGER-") || !strings.HasSuffix(name, suffix) {
+		return false, fmt.Errorf("unexpected dist artifact name %q", name)
+	}
+	if err := os.MkdirAll(distAbs, 0o755); err != nil {
+		return false, err
+	}
+	full := filepath.Join(distAbs, name)
+	if info, statErr := os.Lstat(full); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return false, fmt.Errorf("dist artifact target %s is not a regular file", name)
+		}
+	} else if !os.IsNotExist(statErr) {
+		return false, statErr
+	}
+	return writePatchFile(full, data)
+}
+
+// removeDistArchive removes one generated archive from the shared dist
+// directory. Only FEFW-generated names are accepted, and a symlink or
+// non-regular target is rejected instead of followed.
+func removeDistArchive(distAbs, name string) error {
+	return removeDistArtifact(distAbs, name, ".zip")
+}
+
+func removeDistArtifact(distAbs, name, suffix string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
+		return fmt.Errorf("unsafe dist artifact name %q", name)
+	}
+	if !strings.HasPrefix(name, "FEFW-UNBURGER-") || !strings.HasSuffix(name, suffix) {
+		return fmt.Errorf("unexpected dist artifact name %q", name)
+	}
+	full := filepath.Join(distAbs, name)
+	info, err := os.Lstat(full)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("dist artifact target %s is not a regular file", name)
+	}
+	return os.Remove(full)
 }
 
 func writePatchFile(path string, data []byte) (reused bool, err error) {
@@ -1797,7 +2446,7 @@ func writePatchFile(path string, data []byte) (reused bool, err error) {
 	return false, nil
 }
 
-func verifyPublishedPatch(out string, manifest *PatchManifest, built map[string]*builtBank) error {
+func verifyPublishedPatch(out, distAbs, distDisp string, manifest *PatchManifest, built map[string]*builtBank) error {
 	raw, err := os.ReadFile(filepath.Join(out, PatchManifestName))
 	if err != nil {
 		return err
@@ -1814,6 +2463,15 @@ func verifyPublishedPatch(out string, manifest *PatchManifest, built map[string]
 	}
 	if onDisk.Layout != manifest.Layout || onDisk.ModRoot != manifest.ModRoot {
 		return fmt.Errorf("manifest layout or mod root changed")
+	}
+	if onDisk.TargetVersion != manifest.TargetVersion {
+		return fmt.Errorf("manifest target version changed")
+	}
+	if onDisk.ModVersion != manifest.ModVersion {
+		return fmt.Errorf("manifest mod version changed")
+	}
+	if onDisk.Source.GameVersion != manifest.Source.GameVersion {
+		return fmt.Errorf("manifest game version changed")
 	}
 	if onDisk.Validation.LoaderConfirmed != "UNKNOWN_NOT_TESTED" || onDisk.Validation.InGameConfirmed != "UNKNOWN_NOT_TESTED" {
 		return fmt.Errorf("manifest claims unverified runtime confirmation")
@@ -1843,39 +2501,180 @@ func verifyPublishedPatch(out string, manifest *PatchManifest, built map[string]
 		if !bytes.Equal(data, b.compress) {
 			return fmt.Errorf("%s compressed bytes differ from the built plan", f.Path)
 		}
-		rawText, err := DecompressZstd(data)
-		if err != nil {
-			return fmt.Errorf("%s decompress: %w", f.Path, err)
-		}
-		if shaBytes(rawText) != f.DecompressedSHA256 {
-			return fmt.Errorf("%s decompressed hash mismatch", f.Path)
-		}
-		if !bytes.Equal(rawText, b.encoded) {
-			return fmt.Errorf("%s decompressed bytes differ from the built plan", f.Path)
-		}
-		f2, err := msbt.Parse(rawText)
-		if err != nil {
-			return fmt.Errorf("%s parse: %w", f.Path, err)
-		}
-		if len(f2.TXT2.Strings) != f.Records {
-			return fmt.Errorf("%s text count %d != manifest %d", f.Path, len(f2.TXT2.Strings), f.Records)
+		switch f.Format {
+		case "raw":
+			if !isRawModPath(manifest.ModRoot, f.Path) {
+				return fmt.Errorf("%s: raw file is outside the known mod paths", f.Path)
+			}
+			if int64(len(data)) != f.CompressedSize || len(data) != f.DecompressedSize {
+				return fmt.Errorf("%s: raw file size mismatch", f.Path)
+			}
+			if f.DecompressedSHA256 != f.CompressedSHA256 {
+				return fmt.Errorf("%s: raw file hashes differ", f.Path)
+			}
+		case "", "msbt.zst":
+			rawText, err := DecompressZstd(data)
+			if err != nil {
+				return fmt.Errorf("%s decompress: %w", f.Path, err)
+			}
+			if shaBytes(rawText) != f.DecompressedSHA256 {
+				return fmt.Errorf("%s decompressed hash mismatch", f.Path)
+			}
+			if !bytes.Equal(rawText, b.encoded) {
+				return fmt.Errorf("%s decompressed bytes differ from the built plan", f.Path)
+			}
+			f2, err := msbt.Parse(rawText)
+			if err != nil {
+				return fmt.Errorf("%s parse: %w", f.Path, err)
+			}
+			if len(f2.TXT2.Strings) != f.Records {
+				return fmt.Errorf("%s text count %d != manifest %d", f.Path, len(f2.TXT2.Strings), f.Records)
+			}
+		default:
+			return fmt.Errorf("%s: unknown file format %q", f.Path, f.Format)
 		}
 	}
 	if manifest.Package != nil {
 		pkg := manifest.Package
-		if !safePatchRel(pkg.Path) || !strings.HasPrefix(pkg.Path, patchDistDir+"/") {
+		if !safePatchRel(pkg.Path) || !strings.HasPrefix(pkg.Path, distDisp+"/") {
 			return fmt.Errorf("unsafe package path %q", pkg.Path)
 		}
-		expected[pkg.Path] = true
-		data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(pkg.Path)))
+		data, err := os.ReadFile(filepath.Join(distAbs, filepath.Base(pkg.Path)))
 		if err != nil {
-			return err
+			return fmt.Errorf("package archive: %w", err)
 		}
 		if shaBytes(data) != pkg.SHA256 || int64(len(data)) != pkg.Size {
 			return fmt.Errorf("package archive hash or size mismatch")
 		}
 		if err := verifyPatchArchive(data, manifest.ModRoot, built); err != nil {
 			return fmt.Errorf("package archive: %w", err)
+		}
+		if err := verifyArchiveMatchesManifest(data, manifest); err != nil {
+			return fmt.Errorf("package archive: %w", err)
+		}
+	}
+	if manifest.ExeFS != nil {
+		exefs := manifest.ExeFS
+		if exefs.BuildID != voiceExeFSBuildID || exefs.SourceSHA != voiceExeFSSourceSHA256 {
+			return fmt.Errorf("exefs patch identity mismatch")
+		}
+		wantPatch := buildVoiceExeFSIPS(voiceExeFSReplacements)
+		paths := exefs.installPaths()
+		if len(paths) != 1 {
+			return fmt.Errorf("exefs patch must be delivered at exactly one path inside the mod folder")
+		}
+		wantPath := voiceExeFSInstallPath(manifest.ModRoot, exefs.BuildID)
+		if paths[0] != wantPath {
+			return fmt.Errorf("exefs patch path %q, want %q (the mod folder's exefs layer)", paths[0], wantPath)
+		}
+		if top := strings.SplitN(paths[0], "/", 2)[0]; top == "atmosphere" || top == "ns2jb-modloader" {
+			return fmt.Errorf("exefs patch must not use a detached loader root: %q", paths[0])
+		}
+		files := make(map[string][]byte, len(paths))
+		for _, p := range paths {
+			if !safePatchRel(p) {
+				return fmt.Errorf("unsafe exefs patch path %q", p)
+			}
+			if !strings.HasPrefix(p, manifest.ModRoot+"/"+voiceExeFSDir+"/") {
+				return fmt.Errorf("exefs patch %q is not inside the mod folder's %s directory", p, voiceExeFSDir)
+			}
+			expected[p] = true
+			data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(p)))
+			if err != nil {
+				return err
+			}
+			if shaBytes(data) != exefs.SHA256 || int64(len(data)) != exefs.Size {
+				return fmt.Errorf("exefs patch hash or size mismatch at %s", p)
+			}
+			if !bytes.Equal(data, wantPatch) {
+				return fmt.Errorf("exefs patch bytes differ from the deterministic plan at %s", p)
+			}
+			files[p] = wantPatch
+		}
+		if exefs.Archive == nil || exefs.Archive.Path == "" {
+			return fmt.Errorf("manifest has no exefs package")
+		}
+		if !safePatchRel(exefs.Archive.Path) || !strings.HasPrefix(exefs.Archive.Path, distDisp+"/") {
+			return fmt.Errorf("unsafe exefs package path %q", exefs.Archive.Path)
+		}
+		exefsZip, err := os.ReadFile(filepath.Join(distAbs, filepath.Base(exefs.Archive.Path)))
+		if err != nil {
+			return err
+		}
+		if shaBytes(exefsZip) != exefs.Archive.SHA256 || int64(len(exefsZip)) != exefs.Archive.Size {
+			return fmt.Errorf("exefs package archive hash or size mismatch")
+		}
+		if exefs.Archive.Entries != len(files) {
+			return fmt.Errorf("exefs package entry count mismatch")
+		}
+		if err := verifyFileSetArchive(exefsZip, files); err != nil {
+			return fmt.Errorf("exefs package archive: %w", err)
+		}
+	}
+	if manifest.RomFSVoice != nil {
+		voice := manifest.RomFSVoice
+		if voice.Format != voiceTableFormat || voice.SourceSHA256 != voiceTableENSHA256 ||
+			voice.JapaneseSourceSHA256 != voiceTableJPSHA256 {
+			return fmt.Errorf("romfs voice table identity mismatch")
+		}
+		wantPath := path.Join(manifest.ModRoot, voiceTableTarget)
+		if voice.Path != wantPath {
+			return fmt.Errorf("romfs voice table path %q, want %q", voice.Path, wantPath)
+		}
+		if top := strings.SplitN(voice.Path, "/", 2)[0]; top == "atmosphere" || top == "ns2jb-modloader" {
+			return fmt.Errorf("romfs voice table must not use a detached loader root: %q", voice.Path)
+		}
+		expected[voice.Path] = true
+		data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(voice.Path)))
+		if err != nil {
+			return err
+		}
+		if shaBytes(data) != voice.SHA256 || int64(len(data)) != voice.Size {
+			return fmt.Errorf("romfs voice table hash or size mismatch")
+		}
+		b, ok := built[voice.Path]
+		if !ok || !bytes.Equal(data, b.compress) {
+			return fmt.Errorf("romfs voice table bytes differ from the built plan")
+		}
+		parsed, err := parseVoiceTable(xorVoiceTable(data))
+		if err != nil {
+			return fmt.Errorf("romfs voice table parse: %w", err)
+		}
+		if len(parsed) != voice.Entries {
+			return fmt.Errorf("romfs voice table entry count %d != manifest %d", len(parsed), voice.Entries)
+		}
+		jpPaths := 0
+		logical := xorVoiceTable(data)
+		for _, e := range parsed {
+			if bytes.HasPrefix(logical[e.pathFrom:e.pathTo], []byte("stream/V_JP/")) {
+				jpPaths++
+			}
+		}
+		if jpPaths != voice.Mapped {
+			return fmt.Errorf("romfs voice table Japanese path count %d != manifest %d", jpPaths, voice.Mapped)
+		}
+		if voice.Mapped+voice.Unmapped != voice.Entries {
+			return fmt.Errorf("romfs voice table mapped+unmapped does not equal entries")
+		}
+	}
+	for _, f := range manifest.Files {
+		if f.Format != "raw" {
+			continue
+		}
+		described := false
+		if manifest.RomFSVoice != nil && f.Path == manifest.RomFSVoice.Path {
+			described = true
+		}
+		if manifest.ExeFS != nil {
+			for _, p := range manifest.ExeFS.installPaths() {
+				if f.Path == p {
+					described = true
+					break
+				}
+			}
+		}
+		if !described {
+			return fmt.Errorf("raw file %s is not described by romfs_voice or exefs_patch", f.Path)
 		}
 	}
 	err = filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {
@@ -1892,6 +2691,9 @@ func verifyPublishedPatch(out string, manifest *PatchManifest, built map[string]
 		rel = filepath.ToSlash(rel)
 		if d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("%s is a symlink", rel)
+		}
+		if hasDetachedLoaderPrefix(rel) {
+			return fmt.Errorf("output contains a detached loader path: %s", rel)
 		}
 		if !expected[rel] {
 			return fmt.Errorf("unexpected file in output: %s", rel)

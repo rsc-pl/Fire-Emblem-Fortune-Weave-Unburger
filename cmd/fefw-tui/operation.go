@@ -206,7 +206,7 @@ func (m *Model) operationView() string {
 	if m.opKind == opPatch {
 		subtitle = "Patch output is TEST / INCOMPLETE and is not release-ready."
 		if m.opRunning {
-			subtitle = "Writes only to the selected patch output directory."
+			subtitle = "Writes the build tree to the selected output and final artifacts to .local/dist."
 		}
 	}
 

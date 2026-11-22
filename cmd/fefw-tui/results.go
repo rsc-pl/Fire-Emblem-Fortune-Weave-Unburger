@@ -101,7 +101,7 @@ func (m *Model) helpView() string {
 	lines = append(lines, m.section("safety", w))
 	safety := []string{
 		"Scan, corpus and diagnostics never write to translations, glossary, schemas or reports.",
-		"BUILD PATCH writes only to its selected output directory and never edits the corpus.",
+		"BUILD PATCH writes its build tree to the selected output and every final archive, the manifest copy and the optional FPS artifact directly to .local/dist; it never edits the corpus.",
 		"The corpus dry-run loads private staged banks only when they are present.",
 		"Patch output is marked TEST / INCOMPLETE; title id and game version stay UNKNOWN.",
 		"Diagnostics report measured counts and timings; unknown totals stay indeterminate.",

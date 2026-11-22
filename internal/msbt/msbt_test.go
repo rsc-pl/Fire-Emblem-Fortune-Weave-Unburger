@@ -116,6 +116,54 @@ func TestRoundtripSynthetic(t *testing.T) {
 	}
 }
 
+func TestTXT2OffsetDelimitedEmbeddedNUL(t *testing.T) {
+	// LMS control tags carry NUL bytes in their parameter data. The slot is
+	// delimited by the next offset, so the string must not be cut at the first
+	// NUL byte.
+	control := "Your progress is " +
+		"\x0e\x00\x00\x03\x00\x02\x00\x04\x00saved automatically" +
+		"\x0e\x00\x00\x03\x00\x02\x00\xff\x00."
+	raw := buildMSBT([]string{control, "next"}, []string{"A", "B"}, []uint32{0, 1})
+	f, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(f.TXT2.Strings[0]); got != control {
+		t.Fatalf("embedded NUL string was truncated: %q", got)
+	}
+	enc, err := f.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(enc, raw) {
+		t.Fatalf("embedded NUL no-op roundtrip differs: %d vs %d bytes", len(enc), len(raw))
+	}
+	tok, stats, err := f.TXT2.Encoded(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Tags != 2 || !strings.Contains(tok, "<#TAG:0000:0003:0002:0400>") {
+		t.Fatalf("unexpected tokenization: %q %+v", tok, stats)
+	}
+	back, err := DecodeText(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(back, f.TXT2.Strings[0]) {
+		t.Fatal("token roundtrip changed embedded NUL data")
+	}
+	if err := f.ReplaceText(0, []byte(control+"\x00tail")); err != nil {
+		t.Fatalf("SetRaw rejected an embedded NUL: %v", err)
+	}
+}
+
+func TestTXT2RejectsUnterminatedSlot(t *testing.T) {
+	data := []byte{2, 0, 0, 0, 12, 0, 0, 0, 15, 0, 0, 0, 'a', 0, 'b', 0}
+	if _, err := parseTXT2(data); err == nil {
+		t.Fatal("expected unterminated string rejection")
+	}
+}
+
 func TestReplaceTextPreservesOtherSections(t *testing.T) {
 	raw := buildMSBT([]string{"hello", "world"}, []string{"A", "B"}, []uint32{0, 1})
 	f, err := Parse(raw)

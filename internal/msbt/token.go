@@ -32,8 +32,8 @@ type TokenStats struct {
 // unparseable control sequence is represented byte-by-byte as <#CTRL:XX> and
 // counted in MalformedTag; no byte is lost.
 func EncodeText(raw []byte) (string, TokenStats, error) {
-	if !utf8.Valid(raw) {
-		return "", TokenStats{}, errors.New("msbt: text is not valid UTF-8")
+	if err := validateTextBytes(raw); err != nil {
+		return "", TokenStats{}, err
 	}
 	var b strings.Builder
 	var st TokenStats
@@ -99,6 +99,50 @@ func EncodeText(raw []byte) (string, TokenStats, error) {
 		}
 	}
 	return b.String(), st, nil
+}
+
+// ValidateTextBytes validates the literal (non-control) portions of an LMS
+// text string. Control tag parameters may contain arbitrary bytes and are
+// skipped.
+func ValidateTextBytes(raw []byte) error { return validateTextBytes(raw) }
+
+// validateTextBytes validates the literal (non-control) portions of an LMS
+// text string. Control tag parameters may contain arbitrary bytes, including
+// NUL and non-UTF-8 values, and are skipped rather than decoded as text.
+func validateTextBytes(raw []byte) error {
+	for i := 0; i < len(raw); {
+		switch raw[i] {
+		case 0x0E:
+			if i+7 <= len(raw) {
+				n := int(binary.LittleEndian.Uint16(raw[i+5 : i+7]))
+				if i+7+n <= len(raw) {
+					i += 7 + n
+					continue
+				}
+			}
+			// A malformed introducer is a control byte; subsequent bytes are
+			// validated as ordinary text.
+			i++
+		case 0x0F:
+			if i+5 <= len(raw) {
+				i += 5
+				continue
+			}
+			i++
+		default:
+			if raw[i] < 0x20 {
+				// Other control bytes are reversible <#CTRL:XX> tokens.
+				i++
+				continue
+			}
+			r, size := utf8.DecodeRune(raw[i:])
+			if r == utf8.RuneError && size == 1 {
+				return fmt.Errorf("msbt: invalid UTF-8 literal at byte %d", i)
+			}
+			i += size
+		}
+	}
+	return nil
 }
 
 // DecodeText reverses EncodeText. Unknown or malformed <#...> tokens are
