@@ -90,6 +90,14 @@ type PatchOptions struct {
 	// production callers must leave it false so a missing or changed table
 	// fails closed.
 	SkipVoiceRomFSPatch bool `json:"-"`
+	// TitleLogoPath optionally overrides the documented location of the
+	// prepared title-screen plate. An empty value means the documented
+	// default (TitleLogoInputRelPath). An absent file means "no logo
+	// replacement", which is the behaviour every earlier build had.
+	TitleLogoPath string
+	// SkipTitleLogo explicitly disables the title-screen replacement even when
+	// a plate is present. It is an operator opt-out, never a silent fallback.
+	SkipTitleLogo bool
 }
 
 // buildVoiceExeFSPatchForBuild is the default voice-patch producer. It exists
@@ -155,13 +163,39 @@ type PatchComposition struct {
 	Changed      int `json:"changed_records"`
 	Unchanged    int `json:"unchanged_records"`
 	NotEmitted   int `json:"not_emitted_records"`
-	Fallbacks    int `json:"safety_fallbacks"`
-	Overrides    int `json:"no_honorifics_overrides"`
-	Empty        int `json:"emitted_empty"`
+	// RealEN counts emitted records whose canonical text has a non-null
+	// real_en, including no-honorifics overrides. OfficialEN counts emitted
+	// records that intentionally use official_en because real_en is null.
+	RealEN     int `json:"real_en"`
+	OfficialEN int `json:"official_en"`
+	// Fallbacks counts only the intentional official_en fallback path (a
+	// replacement attempt for a record with null real_en that cannot pass the
+	// structural guard). Unsafe non-null real_en replacements are counted in
+	// Rejections instead and never share the fallback path.
+	Fallbacks int `json:"safety_fallbacks"`
+	// Rejections counts non-null real_en replacements rejected by the
+	// source-aware safety check. They keep the authenticated official slot and
+	// block release-ready marking; they are never silent fallbacks.
+	Rejections       int      `json:"rejected_unsafe_real_en"`
+	RejectedExamples []string `json:"rejected_examples,omitempty"`
+	Overrides        int      `json:"no_honorifics_overrides"`
+	Empty            int      `json:"emitted_empty"`
 	// OfficialTextRepairs counts canonical jp/official_en values that were
 	// truncated at an embedded NUL by an older importer and were restored from
 	// the authenticated source before composition.
 	OfficialTextRepairs int `json:"official_text_repairs"`
+}
+
+// ReleaseReady reports whether the composition has no unsafe replacement that
+// was rejected. The patch build itself remains TEST / INCOMPLETE for unrelated
+// runtime reasons; this method only answers the replacement-safety question.
+func (c PatchComposition) ReleaseReady() bool {
+	return c.Rejections == 0
+}
+
+// ReleaseBlockers renders the record-level reasons release readiness is blocked.
+func (c PatchComposition) ReleaseBlockers() []string {
+	return append([]string(nil), c.RejectedExamples...)
 }
 
 // PatchPackage describes the ready-to-extract archive beside the mod tree.
@@ -193,6 +227,8 @@ type PatchManifest struct {
 	Kind                 string           `json:"kind"`
 	Label                string           `json:"label"`
 	ReleaseReady         bool             `json:"release_ready"`
+	ReleaseBlocked       bool             `json:"release_blocked"`
+	ReleaseBlockers      []string         `json:"release_blockers,omitempty"`
 	Edition              EnglishEdition   `json:"edition"`
 	BuildVersion         string           `json:"build_version"`
 	ModVersion           string           `json:"mod_version"`
@@ -206,6 +242,7 @@ type PatchManifest struct {
 	Package              *PatchPackage    `json:"package,omitempty"`
 	ExeFS                *ExeFSVoicePatch `json:"exefs_patch,omitempty"`
 	RomFSVoice           *VoiceTablePatch `json:"romfs_voice,omitempty"`
+	TitleLogo            *TitleLogoPatch  `json:"title_logo,omitempty"`
 	Validation           PatchValidation  `json:"validation"`
 	TotalCompressedBytes int64            `json:"total_compressed_bytes"`
 	TotalDecompressed    int64            `json:"total_decompressed_bytes"`
@@ -230,7 +267,10 @@ type PatchResult struct {
 	Changed        int   `json:"changed_records"`
 	Unchanged      int   `json:"unchanged_records"`
 	NotEmitted     int   `json:"not_emitted_records"`
+	RealEN         int   `json:"real_en"`
+	OfficialEN     int   `json:"official_en"`
 	Fallbacks      int   `json:"safety_fallbacks"`
+	Rejections     int   `json:"rejected_unsafe_real_en"`
 	Overrides      int   `json:"no_honorifics_overrides"`
 	Empty          int   `json:"emitted_empty"`
 	OfficialRepair int   `json:"official_text_repairs"`
@@ -266,6 +306,19 @@ type PatchResult struct {
 	RomFSVoiceMapped   int      `json:"romfs_voice_mapped"`
 	RomFSVoiceUnmapped int      `json:"romfs_voice_unmapped"`
 	RomFSVoiceEntries  int      `json:"romfs_voice_entries"`
+
+	// TitleLogo describes the optional title-screen plate replacement. It is
+	// empty when no plate is present, so an ordinary build keeps the shipped
+	// logo and leaves no modified archive behind.
+	TitleLogoPath      string `json:"title_logo_path,omitempty"`
+	TitleLogoSHA       string `json:"title_logo_sha256,omitempty"`
+	TitleLogoInputPath string `json:"title_logo_input_path,omitempty"`
+	TitleLogoInputSHA  string `json:"title_logo_input_sha256,omitempty"`
+	TitleLogoArchive   string `json:"title_logo_archive_sha256,omitempty"`
+	// TitleLogoCacheHit reports whether this invocation reused a cached rebuilt
+	// archive. It is result metadata only: the build manifest serialises
+	// identically for a cached and a fresh build of the same inputs.
+	TitleLogoCacheHit bool `json:"title_logo_cache_hit,omitempty"`
 
 	// Opt-in 60 Hz artifacts. All are final deliverables and land directly in
 	// DistDir, separately from the edition ZIP. They stay empty for a default
@@ -342,8 +395,11 @@ type PatchPreflightReport struct {
 	ZipExists        bool           `json:"zip_exists"`
 	TitleID          string         `json:"title_id"`
 	TitleIDStatus    string         `json:"title_id_status"`
-	Warnings         []string       `json:"warnings,omitempty"`
-	Errors           []string       `json:"errors,omitempty"`
+	// TitleLogo reports the resolved replacement plate: absent, valid or
+	// invalid. An invalid plate is a blocking error.
+	TitleLogo TitleLogoOption `json:"title_logo"`
+	Warnings  []string        `json:"warnings,omitempty"`
+	Errors    []string        `json:"errors,omitempty"`
 }
 
 // HasBlockingError reports whether the cheap preflight already proves the build
@@ -408,18 +464,39 @@ func DefaultPatchDistDir(cfg Config) string {
 }
 
 // PatchArchiveName returns the stable, human-readable ZIP name for one edition.
-// The name carries the edition, the patch build version and the recorded game
-// target version so two editions and two game builds never collide. An
-// unauthenticated game version is spelled UNKNOWN instead of being guessed.
-func PatchArchiveName(edition EnglishEdition, buildVersion, targetVersion string) string {
+// The name carries the edition, the patch build version, the mod version read
+// from version.txt and the recorded game target version, so two editions, two
+// mod versions and two game builds never collide.
+//
+// The three versions are deliberately separate segments:
+//
+//   - build- is the patch build identity (DefaultPatchVersion or the caller's
+//     -build-version);
+//   - mod- is the UNBURGER mod version read from version.txt at build time;
+//   - game- is the recorded target game version, which is never inferred and
+//     stays UNKNOWN when unauthenticated.
+//
+// An empty or invalid mod version is an error: the builder must never emit a
+// ZIP whose mod segment is a placeholder or a silently invented default.
+func PatchArchiveName(edition EnglishEdition, buildVersion, modVersion, targetVersion string) (string, error) {
+	mod, err := archiveModVersionSegment(modVersion)
+	if err != nil {
+		return "", err
+	}
 	return PatchModDir(edition) + "-build-" + sanitizePatchVersion(buildVersion) +
-		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+		"-mod-" + mod +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip", nil
 }
 
 // PatchExeFSArchiveName returns the ready-to-extract ExeFS-patch archive name.
-func PatchExeFSArchiveName(edition EnglishEdition, buildVersion, targetVersion string) string {
+func PatchExeFSArchiveName(edition EnglishEdition, buildVersion, modVersion, targetVersion string) (string, error) {
+	mod, err := archiveModVersionSegment(modVersion)
+	if err != nil {
+		return "", err
+	}
 	return PatchModDir(edition) + "-exefs-patches-build-" + sanitizePatchVersion(buildVersion) +
-		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+		"-mod-" + mod +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip", nil
 }
 
 // PatchFPSModDir returns the dedicated mod folder that carries only the
@@ -432,9 +509,14 @@ func PatchFPSModDir() string {
 // PatchFPSArchiveName returns the name of the separate, opt-in FPS archive.
 // The FPS artifact is edition-independent: both editions share the same
 // build-id-locked timing patch, so a second opt-in build reuses the same file.
-func PatchFPSArchiveName(buildVersion, targetVersion string) string {
+func PatchFPSArchiveName(buildVersion, modVersion, targetVersion string) (string, error) {
+	mod, err := archiveModVersionSegment(modVersion)
+	if err != nil {
+		return "", err
+	}
 	return "FEFW-UNBURGER-FPS60-patches-build-" + sanitizePatchVersion(buildVersion) +
-		"-game-" + sanitizePatchVersion(targetVersion) + ".zip"
+		"-mod-" + mod +
+		"-game-" + sanitizePatchVersion(targetVersion) + ".zip", nil
 }
 
 // PatchFPSIPSName returns the standalone FPS IPS name placed directly in the
@@ -447,9 +529,34 @@ func PatchFPSIPSName(buildID string) string {
 // PatchManifestDistName returns the user-facing copy name of the edition patch
 // manifest. It is written directly in DistDir so every final build record and
 // deliverable shares one location.
-func PatchManifestDistName(edition EnglishEdition, buildVersion, targetVersion string) string {
+func PatchManifestDistName(edition EnglishEdition, buildVersion, modVersion, targetVersion string) (string, error) {
+	mod, err := archiveModVersionSegment(modVersion)
+	if err != nil {
+		return "", err
+	}
 	return PatchModDir(edition) + "-build-" + sanitizePatchVersion(buildVersion) +
-		"-game-" + sanitizePatchVersion(targetVersion) + "-BUILD_MANIFEST.json"
+		"-mod-" + mod +
+		"-game-" + sanitizePatchVersion(targetVersion) + "-BUILD_MANIFEST.json", nil
+}
+
+// archiveModVersionSegment validates the mod version used in a published file
+// name. The value comes from LoadModVersion, so it is already a strict semantic
+// version; the empty case is still rejected explicitly because that is exactly
+// the silent "unknown" ZIP this guard exists to prevent.
+func archiveModVersionSegment(modVersion string) (string, error) {
+	trimmed := strings.TrimSpace(modVersion)
+	if trimmed == "" {
+		return "", fmt.Errorf("mod version is empty: %s must contain a semantic version before any archive name is built", ModVersionFileName)
+	}
+	if !modVersionSemverRE.MatchString(trimmed) {
+		return "", fmt.Errorf("mod version %q from %s is not a valid semantic version; archive names require MAJOR.MINOR.PATCH with optional -prerelease and +build metadata",
+			trimmed, ModVersionFileName)
+	}
+	// Keep the segment filesystem-safe without losing the prerelease/build
+	// distinction: "+" (build metadata) becomes "_", while "-" (prerelease)
+	// is preserved. The sanitizer only runs after validation, so its default
+	// fallback can never be reached for this segment.
+	return sanitizePatchVersion(strings.ReplaceAll(trimmed, "+", "_")), nil
 }
 
 func sanitizePatchVersion(v string) string {
@@ -486,15 +593,16 @@ func DefaultPatchCacheDir(cfg Config, edition EnglishEdition) string {
 
 type normalizedPatchOptions struct {
 	PatchOptions
-	projectRoot string
-	modVersion  string
-	outputAbs   string
-	outputDisp  string
-	overlayAbs  string
-	cacheAbs    string
-	cacheDisp   string
-	distAbs     string
-	distDisp    string
+	projectRoot  string
+	modVersion   string
+	outputAbs    string
+	outputDisp   string
+	overlayAbs   string
+	cacheAbs     string
+	cacheDisp    string
+	distAbs      string
+	distDisp     string
+	titleLogoAbs string
 }
 
 func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
@@ -621,6 +729,7 @@ func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mod version: %w", err)
 	}
+	titleLogoAbs := TitleLogoPath(root, opt.TitleLogoPath)
 	return &normalizedPatchOptions{
 		PatchOptions: opt,
 		projectRoot:  root,
@@ -632,6 +741,7 @@ func normalizePatchOptions(opt PatchOptions) (*normalizedPatchOptions, error) {
 		cacheDisp:    cacheDisp,
 		distAbs:      dist,
 		distDisp:     distDisp,
+		titleLogoAbs: titleLogoAbs,
 	}, nil
 }
 
@@ -843,6 +953,13 @@ func inspectPatchOutput(out string) (*patchOutputState, error) {
 		}
 		st.owned[p] = true
 	}
+	if man.TitleLogo != nil {
+		p := man.TitleLogo.Path
+		if !safePatchRel(p) || p != path.Join(man.ModRoot, titleTextureModRelPath) {
+			return nil, fmt.Errorf("existing manifest contains an unsafe title logo path: %q", p)
+		}
+		st.owned[p] = true
+	}
 	for _, rel := range all {
 		if !st.owned[rel] {
 			return nil, fmt.Errorf("output directory contains a file not owned by the previous patch build: %s", rel)
@@ -877,7 +994,11 @@ func PatchPreflight(opt PatchOptions) (*PatchPreflightReport, error) {
 		TitleID:         "UNKNOWN",
 		TitleIDStatus:   "UNKNOWN",
 	}
-	rep.ZipName = PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+	rep.ZipName, err = PatchArchiveName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+	if err != nil {
+		rep.Errors = append(rep.Errors, "archive name: "+err.Error())
+		return rep, nil
+	}
 	rep.ZipPath = path.Join(n.distDisp, rep.ZipName)
 	if _, err := os.Stat(filepath.Join(n.distAbs, rep.ZipName)); err == nil {
 		rep.ZipExists = true
@@ -945,6 +1066,18 @@ func PatchPreflight(opt PatchOptions) (*PatchPreflightReport, error) {
 			rep.OverlayOverrides = len(overlay.Overrides)
 		}
 	}
+
+	logo, err := InspectTitleLogo(n.Config, n.TitleLogoPath)
+	if err != nil {
+		rep.Errors = append(rep.Errors, "title logo: "+err.Error())
+	} else if n.SkipTitleLogo {
+		logo.Disabled = true
+		rep.Warnings = append(rep.Warnings,
+			"a title-screen plate is present at "+logo.Path+" but the replacement is disabled for this build")
+	} else if logo.Error != "" {
+		rep.Errors = append(rep.Errors, "title logo: "+logo.Error)
+	}
+	rep.TitleLogo = *logo
 	return rep, nil
 }
 
@@ -1207,7 +1340,10 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	res.Changed = comp.Changed
 	res.Unchanged = comp.Unchanged
 	res.NotEmitted = comp.NotEmitted
+	res.RealEN = comp.RealEN
+	res.OfficialEN = comp.OfficialEN
 	res.Fallbacks = comp.Fallbacks
+	res.Rejections = comp.Rejections
 	res.Overrides = comp.Overrides
 	res.Empty = comp.Empty
 	res.OfficialRepair = comp.OfficialTextRepairs
@@ -1280,6 +1416,83 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		}
 	}
 
+	emit(PatchProgress{Stage: "title-logo", Detail: "importing the prepared title-screen plate"})
+	var titleLogo *TitleLogoPatch
+	titleLogoWritten := false
+	if !n.SkipTitleLogo {
+		logo, inspectErr := InspectTitleLogo(n.Config, n.TitleLogoPath)
+		if inspectErr != nil {
+			return fail("title logo: %v", inspectErr), nil
+		}
+		if logo.Present {
+			if logo.Error != "" {
+				return fail("title logo: %s", logo.Error), nil
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var logoData []byte
+			titleLogo, logoData, _, err = BuildTitleTexturePatch(ctx, n.Config, modRoot, n.titleLogoAbs, n.projectRoot, n.cacheAbs)
+			if err != nil {
+				return fail("title logo: %v", err), nil
+			}
+			if titleLogo.NoChange {
+				titleLogo = nil
+				titleLogoWritten = false
+				res.Checks["title_logo_patch"] = true
+				res.Warnings = append(res.Warnings,
+					"title screen: the prepared plate reproduces the shipped texture exactly, so the shipped logo is kept and no texture overlay is published")
+			} else {
+				titleLogoWritten = true
+				built[titleLogo.Path] = &builtBank{
+					file: PatchFile{
+						Path:                   titleLogo.Path,
+						Bank:                   "Layout",
+						Format:                 "raw",
+						Records:                0,
+						ChangedRecords:         0,
+						DecompressedSHA256:     titleLogo.ArchiveSHA256,
+						CompressedSHA256:       titleLogo.ArchiveSHA256,
+						CompressedSize:         int64(len(logoData)),
+						DecompressedSize:       int(len(logoData)),
+						SourceCompressedSHA256: titleLogo.SourceArchiveSHA256,
+					},
+					encoded:  logoData,
+					compress: logoData,
+				}
+				res.TitleLogoPath = path.Join(n.outputDisp, filepath.ToSlash(titleLogo.Path))
+				res.TitleLogoSHA = titleLogo.ArchiveSHA256
+				res.TitleLogoInputPath = titleLogo.InputPath
+				res.TitleLogoInputSHA = titleLogo.InputSHA256
+				res.TitleLogoArchive = titleLogo.ArchiveSHA256
+				res.Checks["title_logo_patch"] = true
+				res.TitleLogoCacheHit = titleLogo.CacheHit
+				if titleLogo.CacheHit {
+					res.CacheHits++
+				} else {
+					res.CacheMisses++
+				}
+				res.Warnings = append(res.Warnings, fmt.Sprintf(
+					"title screen: %s replaced from %s (payload %s, %d of %d BC3 blocks re-encoded)",
+					titleLogo.TargetTexture, titleLogo.InputPath, titleLogo.PayloadSHA256,
+					titleLogo.EncodedBlocks, titleLogo.TotalBlocks))
+			}
+		}
+	}
+
+	if !titleLogoWritten {
+		// Without a plate the shipped logo stays in place. A previous build may
+		// have published the rebuilt texture archive in this same output tree;
+		// because it is owned by the previous build's manifest and is not part
+		// of this build's file set, publishPatch removes it with the other
+		// stale owned files. Nothing here has to delete it by hand, and a stale
+		// modified archive can never survive into the new tree or the new ZIP.
+		if st != nil && st.owned[path.Join(modRoot, titleTextureModRelPath)] {
+			res.Warnings = append(res.Warnings,
+				"title screen: no prepared plate found, so the shipped logo is kept and the previously rebuilt texture archive is removed")
+		}
+	}
+
 	emit(PatchProgress{Stage: "exefs", Detail: "authenticating exefs/main and building the voice-language patch"})
 	var exefsPatch *ExeFSVoicePatch
 	var exefsData, exefsZip []byte
@@ -1333,7 +1546,10 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		if err := verifyFileSetArchive(fpsZip, fpsFiles); err != nil {
 			return fail("fps60 package verification: %v", err), nil
 		}
-		fpsZipName = PatchFPSArchiveName(n.BuildVersion, n.TargetVersion)
+		fpsZipName, err = PatchFPSArchiveName(n.BuildVersion, n.modVersion, n.TargetVersion)
+		if err != nil {
+			return fail("fps60 archive name: %v", err), nil
+		}
 		fpsIPSName = PatchFPSIPSName(fpsPatch.BuildID)
 		res.FPS60Path = path.Join(n.distDisp, fpsIPSName)
 		res.FPS60SHA = shaBytes(fpsData)
@@ -1366,7 +1582,10 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 
 	emit(PatchProgress{Stage: "exefs", Detail: "authenticating exefs/main and building the voice-language patch"})
 	if exefsPatch != nil {
-		exefsZipName := PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+		exefsZipName, err := PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+		if err != nil {
+			return fail("exefs archive name: %v", err), nil
+		}
 		exefsZipRel := path.Join(n.distDisp, exefsZipName)
 		exefsFiles := exefsPatch.fileSet(exefsData)
 		exefsZip, err = buildFileSetArchive(exefsFiles)
@@ -1404,7 +1623,10 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	var zipBytes []byte
 	if len(built) > 0 {
 		emit(PatchProgress{Stage: "package", Detail: "assembling the edition ZIP archive"})
-		zipName := PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)
+		zipName, nameErr := PatchArchiveName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+		if nameErr != nil {
+			return fail("archive name: %v", nameErr), nil
+		}
 		zipRel := path.Join(n.distDisp, zipName)
 		zipBytes, err = buildPatchArchive(modRoot, built)
 		if err != nil {
@@ -1438,16 +1660,18 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	}
 
 	manifest := &PatchManifest{
-		SchemaVersion: 1,
-		Kind:          "fefw-patch",
-		Label:         "TEST / INCOMPLETE",
-		ReleaseReady:  false,
-		Edition:       n.Edition,
-		BuildVersion:  n.BuildVersion,
-		ModVersion:    n.modVersion,
-		TargetVersion: n.TargetVersion,
-		Layout:        n.Layout,
-		ModRoot:       modRoot,
+		SchemaVersion:   1,
+		Kind:            "fefw-patch",
+		Label:           "TEST / INCOMPLETE",
+		ReleaseReady:    false,
+		ReleaseBlocked:  !comp.ReleaseReady(),
+		ReleaseBlockers: comp.ReleaseBlockers(),
+		Edition:         n.Edition,
+		BuildVersion:    n.BuildVersion,
+		ModVersion:      n.modVersion,
+		TargetVersion:   n.TargetVersion,
+		Layout:          n.Layout,
+		ModRoot:         modRoot,
 		Source: PatchSource{
 			ManifestSHA256:    plan.manRawSHA,
 			ManifestFiles:     man.Counts.Files,
@@ -1469,6 +1693,7 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		Composition:          comp,
 		ExeFS:                exefsPatch,
 		RomFSVoice:           voicePatch,
+		TitleLogo:            titleLogo,
 		Files:                files,
 		Package:              pkg,
 		Validation:           res.Validation,
@@ -1506,7 +1731,11 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	} else {
 		// A same-version build without undub must not leave the previous
 		// exefs-patch delivery behind in the shared dist directory.
-		if err := removeDistArchive(n.distAbs, PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)); err != nil {
+		staleName, nameErr := PatchExeFSArchiveName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+		if nameErr != nil {
+			return fail("remove stale dist exefs archive: %v", nameErr), nil
+		}
+		if err := removeDistArchive(n.distAbs, staleName); err != nil {
 			return fail("remove stale dist exefs archive: %v", err), nil
 		}
 	}
@@ -1519,7 +1748,11 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 		}
 	}
 	if pkg == nil {
-		if err := removeDistArchive(n.distAbs, PatchArchiveName(n.Edition, n.BuildVersion, n.TargetVersion)); err != nil {
+		staleName, nameErr := PatchArchiveName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+		if nameErr != nil {
+			return fail("remove stale dist archive: %v", nameErr), nil
+		}
+		if err := removeDistArchive(n.distAbs, staleName); err != nil {
 			return fail("remove stale dist archive: %v", err), nil
 		}
 	}
@@ -1533,7 +1766,10 @@ func BuildPatch(ctx context.Context, opt PatchOptions, progress func(PatchProgre
 	res.ManifestSHA = shaBytes(manBytes)
 	res.Checks["atomic_output"] = true
 
-	manifestDistName := PatchManifestDistName(n.Edition, n.BuildVersion, n.TargetVersion)
+	manifestDistName, err := PatchManifestDistName(n.Edition, n.BuildVersion, n.modVersion, n.TargetVersion)
+	if err != nil {
+		return fail("dist manifest name: %v", err), nil
+	}
 	if _, err := publishDistArtifact(n.distAbs, manifestDistName, manBytes, ".json"); err != nil {
 		return fail("publish dist manifest copy: %v", err), nil
 	}
@@ -1609,6 +1845,10 @@ func patchBuildID(m *PatchManifest) string {
 	if m.ExeFS != nil {
 		exefsSHA = m.ExeFS.SHA256
 	}
+	titleLogoArchives := ""
+	if m.TitleLogo != nil {
+		titleLogoArchives = m.TitleLogo.ArchiveSHA256 + "\x00" + m.TitleLogo.PayloadSHA256 + "\x00" + m.TitleLogo.InputSHA256
+	}
 	input := struct {
 		Edition       EnglishEdition   `json:"edition"`
 		BuildVersion  string           `json:"build_version"`
@@ -1623,6 +1863,7 @@ func patchBuildID(m *PatchManifest) string {
 		Files         []PatchFile      `json:"files"`
 		Package       *PatchPackage    `json:"package,omitempty"`
 		ExeFSSHA      string           `json:"exefs_sha256,omitempty"`
+		TitleLogo     string           `json:"title_logo_identity,omitempty"`
 	}{
 		Edition:       m.Edition,
 		BuildVersion:  m.BuildVersion,
@@ -1637,6 +1878,7 @@ func patchBuildID(m *PatchManifest) string {
 		Files:         m.Files,
 		Package:       m.Package,
 		ExeFSSHA:      exefsSHA,
+		TitleLogo:     titleLogoArchives,
 	}
 	b, _ := marshalDeterministic(input)
 	return shaBytes(b)[:16]
@@ -1876,9 +2118,6 @@ func composePatchPlan(plan *patchPlan, progress func(done, total int, detail str
 			continue
 		}
 		comp.Emitted++
-		if sel.Source == EffectiveFromOverride {
-			comp.Overrides++
-		}
 		resolved, usedVersion, err := ResolveUnburgerTitleText(rec.RecordID, sel.Text, plan.modVersion)
 		if err != nil {
 			return comp, fmt.Errorf("%s: %w", rec.RecordID, err)
@@ -1887,9 +2126,6 @@ func composePatchPlan(plan *patchPlan, progress func(done, total int, detail str
 			plan.versionBank = rec.Source.Bank
 		}
 		sel.Text = resolved
-		if sel.Text == "" {
-			comp.Empty++
-		}
 		raw, err := msbt.DecodeText(sel.Text)
 		if err != nil {
 			return comp, fmt.Errorf("%s: effective text: %w", rec.RecordID, err)
@@ -1902,18 +2138,44 @@ func composePatchPlan(plan *patchPlan, progress func(done, total int, detail str
 		bank := plan.bankByName[rec.Source.Bank]
 		idx := rec.Source.EntryIndex
 		original := bank.EN.File.TXT2.Strings[idx]
-		if bytes.Equal(raw, original) {
-			comp.Unchanged++
-			continue
-		}
-		if rec.Text.OfficialEN != nil {
-			if err := checkReplacementSafety(sel.Text, *rec.Text.OfficialEN); err != nil {
-				// The record is not dropped: the original official slot stays
-				// untouched, and the safety fallback is recorded in the manifest.
-				comp.Fallbacks++
-				plan.warnings = append(plan.warnings, fmt.Sprintf("%s: %v; retained official_en", rec.RecordID, err))
+		changed := !bytes.Equal(raw, original)
+		if changed && rec.Text.OfficialEN != nil {
+			if err := checkReplacementSafety(rec, sel.Text, *rec.Text.OfficialEN); err != nil {
+				// The record is not dropped: the authenticated official slot is
+				// retained. A non-null real_en that fails the guard is an explicit
+				// rejection that blocks release readiness; it is never reported as
+				// an intentional fallback.
+				if sel.Source == EffectiveFromOfficialEN {
+					comp.Fallbacks++
+					plan.warnings = append(plan.warnings, fmt.Sprintf("%s: %v; retained official_en", rec.RecordID, err))
+				} else {
+					comp.Rejections++
+					msg := fmt.Sprintf("%s: %v", rec.RecordID, err)
+					if len(comp.RejectedExamples) < 50 {
+						comp.RejectedExamples = append(comp.RejectedExamples, msg)
+					}
+					plan.warnings = append(plan.warnings, msg+"; retained official_en and blocked release-ready")
+				}
 				continue
 			}
+		}
+		// Count the source that actually reaches the output. A rejected record is
+		// counted only in Rejections, so RealEN+OfficialEN+Rejections equals Emitted.
+		if sel.Text == "" {
+			comp.Empty++
+		}
+		switch sel.Source {
+		case EffectiveFromOverride:
+			comp.Overrides++
+			comp.RealEN++
+		case EffectiveFromRealEN:
+			comp.RealEN++
+		case EffectiveFromOfficialEN:
+			comp.OfficialEN++
+		}
+		if !changed {
+			comp.Unchanged++
+			continue
 		}
 		if plan.replace[rec.Source.Bank] == nil {
 			plan.replace[rec.Source.Bank] = map[int][]byte{}
@@ -1983,56 +2245,6 @@ func validatePatchSide(rec Record, side *Side, asset, sourceSHA *string, encoded
 		return fmt.Errorf("text fidelity mismatch at index %d", idx)
 	}
 	return nil
-}
-
-func checkReplacementSafety(effective, official string) error {
-	if _, err := msbt.DecodeText(effective); err != nil {
-		return fmt.Errorf("effective text token decode: %w", err)
-	}
-	a, err := controlTokens(effective)
-	if err != nil {
-		return fmt.Errorf("effective text control token: %w", err)
-	}
-	b, err := controlTokens(official)
-	if err != nil {
-		return fmt.Errorf("official text control token: %w", err)
-	}
-	if len(a) != len(b) {
-		return fmt.Errorf("control sequence count changed (%d -> %d)", len(b), len(a))
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return fmt.Errorf("control sequence changed at position %d (%s -> %s)", i, b[i], a[i])
-		}
-	}
-	return nil
-}
-
-func controlTokens(encoded string) ([]string, error) {
-	var out []string
-	for i := 0; i < len(encoded); {
-		j := strings.Index(encoded[i:], "<#")
-		if j < 0 {
-			break
-		}
-		start := i + j
-		end := strings.IndexByte(encoded[start:], '>')
-		if end < 0 {
-			return nil, fmt.Errorf("unterminated token")
-		}
-		end += start
-		tok := encoded[start+2 : end]
-		switch {
-		case strings.HasPrefix(tok, "TAG:"), strings.HasPrefix(tok, "TAGEND:"), strings.HasPrefix(tok, "CTRL:"):
-			out = append(out, tok)
-		case strings.HasPrefix(tok, "LIT:"):
-			// A literal '<' is not a structural control.
-		default:
-			return nil, fmt.Errorf("unknown token %q", tok)
-		}
-		i = end + 1
-	}
-	return out, nil
 }
 
 func rebuildPatchBanks(plan *patchPlan, progress func(done, total int, detail string)) (map[string]*builtBank, error) {
@@ -2665,6 +2877,9 @@ func verifyPublishedPatch(out, distAbs, distDisp string, manifest *PatchManifest
 		if manifest.RomFSVoice != nil && f.Path == manifest.RomFSVoice.Path {
 			described = true
 		}
+		if manifest.TitleLogo != nil && f.Path == manifest.TitleLogo.Path {
+			described = true
+		}
 		if manifest.ExeFS != nil {
 			for _, p := range manifest.ExeFS.installPaths() {
 				if f.Path == p {
@@ -2674,7 +2889,35 @@ func verifyPublishedPatch(out, distAbs, distDisp string, manifest *PatchManifest
 			}
 		}
 		if !described {
-			return fmt.Errorf("raw file %s is not described by romfs_voice or exefs_patch", f.Path)
+			return fmt.Errorf("raw file %s is not described by romfs_voice, title_logo or exefs_patch", f.Path)
+		}
+	}
+	if manifest.TitleLogo != nil {
+		logo := manifest.TitleLogo
+		if logo.Format != titleLogoCacheVersion {
+			return fmt.Errorf("title logo format mismatch")
+		}
+		wantPath := path.Join(manifest.ModRoot, titleTextureModRelPath)
+		if logo.Path != wantPath {
+			return fmt.Errorf("title logo path %q, want %q", logo.Path, wantPath)
+		}
+		if top := strings.SplitN(logo.Path, "/", 2)[0]; top == "atmosphere" || top == "ns2jb-modloader" {
+			return fmt.Errorf("title logo must not use a detached loader root: %q", logo.Path)
+		}
+		expected[logo.Path] = true
+		data, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(logo.Path)))
+		if err != nil {
+			return err
+		}
+		if shaBytes(data) != logo.ArchiveSHA256 || int64(len(data)) != logo.ArchiveSize {
+			return fmt.Errorf("title texture archive hash or size mismatch")
+		}
+		b, ok := built[logo.Path]
+		if !ok || !bytes.Equal(data, b.compress) {
+			return fmt.Errorf("title texture archive bytes differ from the built plan")
+		}
+		if _, _, err := verifyTitleLogoArchive(data, logo); err != nil {
+			return fmt.Errorf("title texture archive: %w", err)
 		}
 	}
 	err = filepath.WalkDir(out, func(p string, d fs.DirEntry, err error) error {

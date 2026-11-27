@@ -135,6 +135,10 @@ type patchTestFixture struct {
 	records []Record
 }
 
+// patchTestModVersion is the mod version every fixture writes to version.txt.
+// Archive-name assertions use it so they cannot drift from the fixture.
+const patchTestModVersion = "0.0.1-dev"
+
 func newPatchTestFixture(t *testing.T) *patchTestFixture {
 	t.Helper()
 	return newPatchTestFixtureWithBanks(t, []patchTestBank{
@@ -171,7 +175,7 @@ func newPatchTestFixtureWithBanks(t *testing.T, banks []patchTestBank) *patchTes
 		},
 		banks: banks,
 	}
-	if err := os.WriteFile(filepath.Join(root, ModVersionFileName), []byte("0.0.1-dev\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, ModVersionFileName), []byte(patchTestModVersion+"\n"), 0o644); err != nil {
 		t.Fatalf("write fixture %s: %v", ModVersionFileName, err)
 	}
 	fx.writeSource()
@@ -730,7 +734,7 @@ func setA3ControlOfficial(fx *patchTestFixture) {
 	fx.writeLedger()
 }
 
-func TestBuildPatchControlTokenFallback(t *testing.T) {
+func TestBuildPatchControlTokenRejection(t *testing.T) {
 	fx := newPatchTestFixture(t)
 	setA3ControlOfficial(fx)
 	fx.setRealEN("A", 0, strp("real a0"))
@@ -752,19 +756,28 @@ func TestBuildPatchControlTokenFallback(t *testing.T) {
 	if !res.OK() {
 		t.Fatalf("build failed: %s", patchTestErrors(res))
 	}
-	if res.Fallbacks != 1 {
-		t.Fatalf("expected one safety fallback: %+v", res)
+	if res.Rejections != 1 {
+		t.Fatalf("expected one rejected unsafe real_en: %+v", res)
 	}
-	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "retained official_en") {
-		t.Fatalf("fallback warning missing: %+v", res.Warnings)
+	if res.Fallbacks != 0 {
+		t.Fatalf("a non-null real_en must not be reported as an official_en fallback: %+v", res)
+	}
+	if len(res.Warnings) == 0 || !strings.Contains(strings.Join(res.Warnings, " "), "blocked release-ready") {
+		t.Fatalf("rejection warning missing: %+v", res.Warnings)
 	}
 	texts := readPatchBankTexts(t, out, EditionHonorifics, "A")
 	if texts[3] != "official a3\x0e" {
-		t.Fatalf("fallback did not retain the original official slot: %q", texts[3])
+		t.Fatalf("rejection did not retain the original official slot: %q", texts[3])
 	}
 	m := readPatchManifest(t, out)
-	if m.Composition.Fallbacks != 1 {
-		t.Fatalf("manifest fallback census: %+v", m.Composition)
+	if m.Composition.Rejections != 1 || m.Composition.Fallbacks != 0 {
+		t.Fatalf("manifest rejection census: %+v", m.Composition)
+	}
+	if !m.ReleaseBlocked || len(m.ReleaseBlockers) != 1 {
+		t.Fatalf("manifest must be explicitly release-blocked: blocked=%v blockers=%v", m.ReleaseBlocked, m.ReleaseBlockers)
+	}
+	if m.ReleaseReady {
+		t.Fatalf("a rejected real_en must never be release ready")
 	}
 }
 
@@ -1272,7 +1285,10 @@ func TestBuildPatchLayeredFSLayoutAndUnknownTitleID(t *testing.T) {
 	if res.Layout != PatchLayoutLayeredFS || res.ModRoot != modRoot {
 		t.Fatalf("layout result: %+v", res)
 	}
-	wantZipName := PatchArchiveName(EditionHonorifics, "test-build", "UNKNOWN")
+	wantZipName, err := PatchArchiveName(EditionHonorifics, "test-build", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("archive name: %v", err)
+	}
 	if res.ZipName != wantZipName || res.ZipPath != patchDistRel+"/"+wantZipName {
 		t.Fatalf("archive naming: %q %q", res.ZipName, res.ZipPath)
 	}
@@ -1409,8 +1425,15 @@ func TestBuildPatchEditionsAreIndependent(t *testing.T) {
 	if honMan.Edition != EditionHonorifics || noHonMan.Edition != EditionNoHonorifics {
 		t.Fatalf("edition metadata: %q %q", honMan.Edition, noHonMan.Edition)
 	}
-	if honMan.Package.Name != PatchArchiveName(EditionHonorifics, "test-build", "UNKNOWN") ||
-		noHonMan.Package.Name != PatchArchiveName(EditionNoHonorifics, "test-build", "UNKNOWN") {
+	wantHonName, err := PatchArchiveName(EditionHonorifics, "test-build", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("archive name: %v", err)
+	}
+	wantNoHonName, err := PatchArchiveName(EditionNoHonorifics, "test-build", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("archive name: %v", err)
+	}
+	if honMan.Package.Name != wantHonName || noHonMan.Package.Name != wantNoHonName {
 		t.Fatalf("edition archive names: %q %q", honMan.Package.Name, noHonMan.Package.Name)
 	}
 	for _, pkg := range []*PatchPackage{honMan.Package, noHonMan.Package} {
@@ -1469,7 +1492,10 @@ func TestBuildPatchArchivesLandDirectlyInDistForBothEditions(t *testing.T) {
 		if err != nil || !res.OK() {
 			t.Fatalf("%s build: %v %s", edition, err, patchTestErrors(res))
 		}
-		want := PatchArchiveName(edition, "dist-test", "UNKNOWN")
+		want, nameErr := PatchArchiveName(edition, "dist-test", patchTestModVersion, "UNKNOWN")
+		if nameErr != nil {
+			t.Fatalf("%s archive name: %v", edition, nameErr)
+		}
 		if !strings.Contains(want, PatchModDir(edition)) {
 			t.Fatalf("%s archive name does not identify the edition: %q", edition, want)
 		}
@@ -1560,8 +1586,11 @@ func TestBuildPatchIncludesUndubByDefaultAndNoUndubExcludesIt(t *testing.T) {
 			t.Fatalf("%s exefs archive missing from %s: %v", edition, patchDistRel, err)
 		}
 
-		staleExeFS := filepath.Join(fx.root, filepath.FromSlash(patchDistRel),
-			PatchExeFSArchiveName(edition, "undub-default", "UNKNOWN"))
+		staleName, nameErr := PatchExeFSArchiveName(edition, "undub-default", patchTestModVersion, "UNKNOWN")
+		if nameErr != nil {
+			t.Fatalf("%s exefs archive name: %v", edition, nameErr)
+		}
+		staleExeFS := filepath.Join(fx.root, filepath.FromSlash(patchDistRel), staleName)
 		if _, err := os.Stat(staleExeFS); err != nil {
 			t.Fatalf("%s default exefs archive missing before opt-out build: %v", edition, err)
 		}
@@ -2190,6 +2219,320 @@ func TestBuildPatchRequiresValidModVersion(t *testing.T) {
 	}
 }
 
+// TestPatchArchiveNamesEmbedModVersion proves the production ZIP names for both
+// editions carry the mod version read from version.txt, keep the existing
+// edition identifiers and naming convention, and keep the mod, build and game
+// version segments distinct. The mod-version segment must never fall back to a
+// placeholder such as "unknown".
+func TestPatchArchiveNamesEmbedModVersion(t *testing.T) {
+	for _, edition := range []EnglishEdition{EditionHonorifics, EditionNoHonorifics} {
+		zipName, err := PatchArchiveName(edition, DefaultPatchVersion, "0.0.1-dev", "UNKNOWN")
+		if err != nil {
+			t.Fatalf("%s archive name: %v", edition, err)
+		}
+		want := PatchModDir(edition) + "-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip"
+		if zipName != want {
+			t.Fatalf("%s archive name = %q, want %q", edition, zipName, want)
+		}
+		if !strings.HasPrefix(zipName, PatchModDir(edition)+"-build-") {
+			t.Fatalf("%s archive name lost the edition prefix: %q", edition, zipName)
+		}
+		if strings.Contains(strings.ToLower(zipName), "unknown") && strings.Contains(zipName, "-mod-unknown") {
+			t.Fatalf("%s archive name carries a placeholder mod segment: %q", edition, zipName)
+		}
+
+		exefsName, err := PatchExeFSArchiveName(edition, DefaultPatchVersion, "0.0.1-dev", "UNKNOWN")
+		if err != nil {
+			t.Fatalf("%s exefs archive name: %v", edition, err)
+		}
+		wantExeFS := PatchModDir(edition) + "-exefs-patches-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip"
+		if exefsName != wantExeFS {
+			t.Fatalf("%s exefs archive name = %q, want %q", edition, exefsName, wantExeFS)
+		}
+
+		manifestName, err := PatchManifestDistName(edition, DefaultPatchVersion, "0.0.1-dev", "UNKNOWN")
+		if err != nil {
+			t.Fatalf("%s manifest name: %v", edition, err)
+		}
+		wantManifest := PatchModDir(edition) + "-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN-BUILD_MANIFEST.json"
+		if manifestName != wantManifest {
+			t.Fatalf("%s manifest name = %q, want %q", edition, manifestName, wantManifest)
+		}
+	}
+
+	// The game version segment must stay independent of the mod version, and a
+	// real game target must coexist with the mod segment.
+	zipName, err := PatchArchiveName(EditionHonorifics, DefaultPatchVersion, "1.2.3", "1.0.0")
+	if err != nil {
+		t.Fatalf("archive name: %v", err)
+	}
+	if strings.Count(zipName, "-mod-") != 1 || !strings.Contains(zipName, "-mod-1.2.3-game-1.0.0") {
+		t.Fatalf("mod and game version segments are not separate: %q", zipName)
+	}
+}
+
+// TestLoadModVersionAcceptsWhitespaceAndNewlines pins the trimming contract:
+// a trailing newline or surrounding whitespace never leaks into the version or
+// the archive name.
+func TestLoadModVersionAcceptsWhitespaceAndNewlines(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+		// segment is the mod segment expected in the archive name when it
+		// differs from want (build metadata "+" becomes "_" so the name stays
+		// filesystem-safe); empty means it equals want.
+		segment string
+	}{
+		{"trailing newline", "0.0.1-dev\n", "0.0.1-dev", ""},
+		{"crlf", "0.0.1-dev\r\n", "0.0.1-dev", ""},
+		{"surrounding spaces", "  1.2.3  \n", "1.2.3", ""},
+		{"blank lines", "\n\n 2.0.0-rc.1 \n\n", "2.0.0-rc.1", ""},
+		{"build metadata", "0.1.0+build.5\n", "0.1.0+build.5", "0.1.0_build.5"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, ModVersionFileName), []byte(tc.raw), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			got, err := LoadModVersion(root)
+			if err != nil {
+				t.Fatalf("LoadModVersion: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("version = %q, want %q", got, tc.want)
+			}
+			segment := tc.segment
+			if segment == "" {
+				segment = tc.want
+			}
+			// The trimmed value must survive into the archive name unchanged
+			// (apart from the documented "+" -> "_" filesystem mapping).
+			zipName, err := PatchArchiveName(EditionHonorifics, DefaultPatchVersion, got, "UNKNOWN")
+			if err != nil {
+				t.Fatalf("archive name: %v", err)
+			}
+			if !strings.Contains(zipName, "-mod-"+segment+"-game-") {
+				t.Fatalf("archive name %q does not embed the version segment %q", zipName, segment)
+			}
+		})
+	}
+}
+
+// TestLoadModVersionFailsClosed pins the negative cases. Every one must name the
+// exact expected path and must never produce a buildable version or a ZIP name.
+func TestLoadModVersionFailsClosed(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      *string // nil means the file is absent
+		wantPart string
+	}{
+		{"missing", nil, "is missing"},
+		{"empty", strp(""), "is empty"},
+		{"whitespace only", strp("  \n\t\n"), "is empty"},
+		{"leading v", strp("v1.0\n"), "not a valid semantic version"},
+		{"two components", strp("1.0\n"), "not a valid semantic version"},
+		{"unknown literal", strp("unknown\n"), "not a valid semantic version"},
+		{"leading zero", strp("01.0.0\n"), "not a valid semantic version"},
+		{"path separator", strp("1.0.0/../../etc/passwd\n"), "not a valid semantic version"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.raw != nil {
+				if err := os.WriteFile(filepath.Join(root, ModVersionFileName), []byte(*tc.raw), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := LoadModVersion(root)
+			if err == nil {
+				t.Fatalf("invalid version was accepted")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, ModVersionFileName) || !strings.Contains(msg, filepath.Join(root, ModVersionFileName)) {
+				t.Fatalf("error does not name the exact expected path: %v", err)
+			}
+			if !strings.Contains(msg, tc.wantPart) {
+				t.Fatalf("error %q lacks %q", msg, tc.wantPart)
+			}
+			if strings.Contains(msg, "does not exist") {
+				t.Fatalf("error is a generic os error, not actionable: %v", err)
+			}
+		})
+	}
+}
+
+// TestLoadModVersionRejectsCompetingBareVersionFile proves a bare "version"
+// file beside version.txt is a hard error rather than a silent precedence
+// choice, so there is exactly one authoritative version source.
+func TestLoadModVersionRejectsCompetingBareVersionFile(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ModVersionFileName), []byte("0.0.1-dev\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, bareVersionFileName), []byte("9.9.9\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := LoadModVersion(root)
+	if err == nil {
+		t.Fatal("ambiguous version source was accepted")
+	}
+	for _, want := range []string{ModVersionFileName, bareVersionFileName, "ambiguous"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q lacks %q", err.Error(), want)
+		}
+	}
+	// Removing the competing file restores the single authoritative source.
+	if err := os.Remove(filepath.Join(root, bareVersionFileName)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := LoadModVersion(root); err != nil || got != "0.0.1-dev" {
+		t.Fatalf("single source = %q, %v", got, err)
+	}
+}
+
+// TestPatchArchiveNameRejectsEmptyModVersion proves the name builders refuse a
+// missing mod version instead of emitting a placeholder or a default segment.
+func TestPatchArchiveNameRejectsEmptyModVersion(t *testing.T) {
+	builders := map[string]func(string) (string, error){
+		"archive": func(v string) (string, error) {
+			return PatchArchiveName(EditionHonorifics, DefaultPatchVersion, v, "UNKNOWN")
+		},
+		"exefs": func(v string) (string, error) {
+			return PatchExeFSArchiveName(EditionHonorifics, DefaultPatchVersion, v, "UNKNOWN")
+		},
+		"manifest": func(v string) (string, error) {
+			return PatchManifestDistName(EditionHonorifics, DefaultPatchVersion, v, "UNKNOWN")
+		},
+		"fps": func(v string) (string, error) {
+			return PatchFPSArchiveName(DefaultPatchVersion, v, "UNKNOWN")
+		},
+	}
+	badValues := []string{"", "   ", "unknown", "v1.0", "1.0"}
+	for label, build := range builders {
+		for _, v := range badValues {
+			if got, err := build(v); err == nil {
+				t.Fatalf("%s accepted mod version %q and produced %q", label, v, got)
+			} else if !strings.Contains(err.Error(), "mod version") {
+				t.Fatalf("%s error for %q does not mention the mod version: %v", label, v, err)
+			}
+		}
+	}
+}
+
+// TestBuildPatchEmbedsModVersionInBothEditionArchives is the end-to-end
+// regression: it builds each edition and asserts the file that actually lands
+// in the dist directory carries the real version, not a placeholder.
+func TestBuildPatchEmbedsModVersionInBothEditionArchives(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.setRealEN("B", 0, strp("real b0"))
+	fx.writeTranslations()
+	overlay := fx.writeOverlay(nil)
+	// A version different from both the default and the fixture default proves
+	// the value is read at build time rather than hardcoded.
+	fx.writeVersionFile(t, "  1.4.0-rc.2\n\n")
+
+	distDir := filepath.Join(fx.root, filepath.FromSlash(patchDistRel))
+	for _, edition := range []EnglishEdition{EditionHonorifics, EditionNoHonorifics} {
+		t.Run(string(edition), func(t *testing.T) {
+			out := filepath.Join(fx.root, "out", "modver-"+string(edition))
+			opt := PatchOptions{
+				SkipVoiceExeFSPatch: true, SkipVoiceRomFSPatch: true,
+				Config:        fx.cfg,
+				Edition:       edition,
+				OutputDir:     out,
+				OverlayPath:   overlay,
+				BuildVersion:  DefaultPatchVersion,
+				TargetVersion: "UNKNOWN",
+			}
+			res, err := BuildPatch(context.Background(), opt, nil)
+			if err != nil || !res.OK() {
+				t.Fatalf("%s build: %v %s", edition, err, patchTestErrors(res))
+			}
+			if res.ModVersion != "1.4.0-rc.2" {
+				t.Fatalf("%s result mod version = %q", edition, res.ModVersion)
+			}
+			wantName := PatchModDir(edition) + "-build-fefw-patch-v1-mod-1.4.0-rc.2-game-UNKNOWN.zip"
+			if res.ZipName != wantName || res.ZipPath != patchDistRel+"/"+wantName {
+				t.Fatalf("%s produced archive %q (%q), want %q", edition, res.ZipName, res.ZipPath, wantName)
+			}
+			if strings.Contains(strings.ToLower(res.ZipName), "unknown.zip") && !strings.Contains(res.ZipName, "game-UNKNOWN") {
+				t.Fatalf("%s archive name is a placeholder: %q", edition, res.ZipName)
+			}
+			if strings.Contains(res.ZipName, "-mod-unknown") ||
+				strings.Contains(res.ZipName, "-mod-fefw-patch-v1") ||
+				!strings.Contains(res.ZipName, "-mod-1.4.0-rc.2-") {
+				t.Fatalf("%s archive name does not carry the mod version: %q", edition, res.ZipName)
+			}
+			published, err := os.Stat(filepath.Join(distDir, wantName))
+			if err != nil {
+				t.Fatalf("%s archive is not on disk as %q: %v", edition, wantName, err)
+			}
+			if published.Size() <= 0 {
+				t.Fatalf("%s archive is empty", edition)
+			}
+			// The manifest written by the build must record the same version and
+			// keep it separate from build and target versions.
+			man := readPatchManifest(t, out)
+			if man.ModVersion != "1.4.0-rc.2" || man.BuildVersion != DefaultPatchVersion || man.TargetVersion != "UNKNOWN" {
+				t.Fatalf("%s manifest versions must stay separate: %+v", edition, man)
+			}
+			if man.Package == nil || man.Package.Name != wantName {
+				t.Fatalf("%s manifest package name: %+v", edition, man.Package)
+			}
+			// The version is not a game/source identity.
+			if man.Source.GameVersion != "UNKNOWN" || man.Source.TitleID != "UNKNOWN" {
+				t.Fatalf("%s mod version leaked into game identity: %+v", edition, man.Source)
+			}
+		})
+	}
+
+	// No placeholder archive may remain beside the real deliverables.
+	entries, err := os.ReadDir(distDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Name(), "-mod-unknown") {
+			t.Fatalf("a placeholder archive was published: %q", e.Name())
+		}
+	}
+}
+
+// TestBuildPatchMissingVersionNeverPublishesZip proves a build with no usable
+// version fails before publishing anything, so no placeholder ZIP can exist.
+func TestBuildPatchMissingVersionNeverPublishesZip(t *testing.T) {
+	fx := newPatchTestFixture(t)
+	fx.setRealEN("A", 0, strp("real a0"))
+	fx.writeTranslations()
+	if err := os.Remove(filepath.Join(fx.root, ModVersionFileName)); err != nil {
+		t.Fatal(err)
+	}
+	distDir := filepath.Join(fx.root, filepath.FromSlash(patchDistRel))
+	out := filepath.Join(fx.root, "out", "missing-version")
+	opt := PatchOptions{SkipVoiceExeFSPatch: true, SkipVoiceRomFSPatch: true,
+		Config: fx.cfg, Edition: EditionHonorifics, OutputDir: out,
+	}
+	if _, err := PatchPreflight(opt); err == nil || !strings.Contains(err.Error(), ModVersionFileName) {
+		t.Fatalf("preflight did not reject the missing version: %v", err)
+	}
+	if _, err := BuildPatch(context.Background(), opt, nil); err == nil {
+		t.Fatal("build accepted a missing version")
+	}
+	if entries, err := os.ReadDir(distDir); err == nil {
+		for _, e := range entries {
+			t.Fatalf("a failed versionless build published %q", e.Name())
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("a failed versionless build wrote its output tree: %v", err)
+	}
+}
+
 // ---- Opt-in 60 FPS packaging ------------------------------------------------
 
 // The default fixture build is pinned byte-for-byte so a regression that adds
@@ -2198,8 +2541,8 @@ func TestBuildPatchRequiresValidModVersion(t *testing.T) {
 const (
 	baselineDefaultZipSHA      = "33d49e1fb859144e41a0e5399fc1b95cd0862649f67e003dba078022dcda73f2"
 	baselineDefaultExeFSZipSHA = "283a825fefcc0a5ae4a218d78c3f3b051a3d2f68881c10586728a96a090b393d"
-	baselineDefaultManifestSHA = "a25455688937cd39fe4d85bc77173a979496056f4ac3cd108899219a662b60e7"
-	baselineDefaultManifestLen = 4523
+	baselineDefaultManifestSHA = "36234b25f3598ae6d4ba5f895b71bc26be6662b6c35ebceaacb68c48315daccb"
+	baselineDefaultManifestLen = 4681
 )
 
 // stubFPS60ExeFSPatch returns the pinned 139-byte round-12 artifact without
@@ -2336,10 +2679,22 @@ func TestBuildPatchDefaultHasNoFPSAndKeepsBaselineBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	baseZip, err := PatchArchiveName(EditionHonorifics, "baseline", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("archive name: %v", err)
+	}
+	baseExeFS, err := PatchExeFSArchiveName(EditionHonorifics, "baseline", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("exefs archive name: %v", err)
+	}
+	baseManifest, err := PatchManifestDistName(EditionHonorifics, "baseline", patchTestModVersion, "UNKNOWN")
+	if err != nil {
+		t.Fatalf("manifest name: %v", err)
+	}
 	wantDist := map[string]bool{
-		PatchArchiveName(EditionHonorifics, "baseline", "UNKNOWN"):      true,
-		PatchExeFSArchiveName(EditionHonorifics, "baseline", "UNKNOWN"): true,
-		PatchManifestDistName(EditionHonorifics, "baseline", "UNKNOWN"): true,
+		baseZip:      true,
+		baseExeFS:    true,
+		baseManifest: true,
 	}
 	seenDist := map[string]bool{}
 	for _, e := range distEntries {
@@ -2426,8 +2781,16 @@ func TestBuildPatchFPSOptInEmitsExactRound12Artifact(t *testing.T) {
 	}
 	fpsName := PatchFPSIPSName(fps60BuildID)
 	assertDirectDistArtifact(t, res, res.FPS60Path, fpsName)
-	assertDirectDistArtifact(t, res, res.FPS60ArchivePath, PatchFPSArchiveName("fps-on", "UNKNOWN"))
-	assertDirectDistArtifact(t, res, res.ManifestDistPath, PatchManifestDistName(EditionHonorifics, "fps-on", "UNKNOWN"))
+	fpsArchiveName, nameErr := PatchFPSArchiveName("fps-on", patchTestModVersion, "UNKNOWN")
+	if nameErr != nil {
+		t.Fatalf("fps archive name: %v", nameErr)
+	}
+	fpsManifestName, nameErr := PatchManifestDistName(EditionHonorifics, "fps-on", patchTestModVersion, "UNKNOWN")
+	if nameErr != nil {
+		t.Fatalf("manifest name: %v", nameErr)
+	}
+	assertDirectDistArtifact(t, res, res.FPS60ArchivePath, fpsArchiveName)
+	assertDirectDistArtifact(t, res, res.ManifestDistPath, fpsManifestName)
 
 	fpsBytes, err := os.ReadFile(filepath.Join(fx.root, filepath.FromSlash(res.FPS60Path)))
 	if err != nil {

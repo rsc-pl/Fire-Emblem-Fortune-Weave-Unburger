@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"fefw/internal/importer"
 )
 
 func (m *Model) resultsView() string {
@@ -107,6 +109,17 @@ func (m *Model) helpView() string {
 		"Diagnostics report measured counts and timings; unknown totals stay indeterminate.",
 	}
 	for _, line := range safety {
+		lines = append(lines, "  "+m.st.Muted.Render(truncateANSI(line, maxInt(8, w-2))))
+	}
+	lines = append(lines, "")
+	lines = append(lines, m.section("title screen", w))
+	titleLogo := []string{
+		"The title-screen plate is a tracked build input at " + importer.TitleLogoInputRelPath + " (1400x560 RGBA PNG) and is imported automatically by BUILD PATCH.",
+		"Replacing that PNG with finished artwork is enough for the next build; the conversion cache is keyed on the file content, so a new plate is re-encoded automatically.",
+		"The importer re-encodes only the changed BC3 blocks, keeps every other texture and archive byte identical, and fails closed on a wrong size or unreadable PNG.",
+		"t in BUILD PATCH skips the plate for one build; removing the PNG restores the shipped logo on the next build.",
+	}
+	for _, line := range titleLogo {
 		lines = append(lines, "  "+m.st.Muted.Render(truncateANSI(line, maxInt(8, w-2))))
 	}
 	lines = append(lines, "")

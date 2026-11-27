@@ -312,11 +312,15 @@ func firstStrings(in []string, n int) []string {
 	return in[:n]
 }
 
-// isRawModPath reports whether p is one of the two byte-for-byte overlay
-// files that the build may place inside the mod folder: the romfs voice table
-// or the ExeFS IPS patch. Everything else in the archive is compressed MSBT.
+// isRawModPath reports whether p is one of the byte-for-byte overlay files that
+// the build may place inside the mod folder: the romfs voice table, the ExeFS
+// IPS patch or the rebuilt title texture archive. Everything else in the
+// archive is compressed MSBT.
 func isRawModPath(modRoot, p string) bool {
 	if p == path.Join(modRoot, voiceTableTarget) {
+		return true
+	}
+	if p == path.Join(modRoot, titleTextureModRelPath) {
 		return true
 	}
 	return p == voiceExeFSInstallPath(modRoot, voiceExeFSBuildID)

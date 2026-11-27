@@ -137,9 +137,9 @@ func TestPatchFinishedViewRendersSummaryAndWarnings(t *testing.T) {
 		ManifestSHA:      "abc",
 		Layout:           importer.PatchLayoutLayeredFS,
 		ModRoot:          "FEFW-UNBURGER-Honorifics",
-		ZipName:          "FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-game-UNKNOWN.zip",
-		ZipPath:          ".local/dist/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-game-UNKNOWN.zip",
-		ExeFSArchivePath: ".local/dist/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-game-UNKNOWN.zip",
+		ZipName:          "FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
+		ZipPath:          ".local/dist/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
+		ExeFSArchivePath: ".local/dist/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
 		ZipSize:          1024,
 		ZipEntries:       449,
 		CacheHits:        12,
@@ -170,7 +170,7 @@ func TestPatchFinishedViewRendersSummaryAndWarnings(t *testing.T) {
 	}
 	view := m.View()
 	assertViewBounds(t, view, m.width, m.height)
-	for _, want := range []string{"BUILD PATCH", "[PASS]", "TEST / INCOMPLETE", "records", "files", "manifest", "archive", "layeredfs", "UNKNOWN_NOT_TESTED", "Warnings", "DELIVERABLES", ".local/dist", ".local/dist/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-game-UNKNOWN.zip", ".local/dist/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-game-UNKNOWN.zip"} {
+	for _, want := range []string{"BUILD PATCH", "[PASS]", "TEST / INCOMPLETE", "records", "files", "manifest", "archive", "layeredfs", "UNKNOWN_NOT_TESTED", "Warnings", "DELIVERABLES", ".local/dist", ".local/dist/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip", ".local/dist/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip"} {
 		if !strings.Contains(view, want) {
 			t.Fatalf("patch result missing %q:\n%s", want, view)
 		}
@@ -218,7 +218,7 @@ func TestPatchResultReportIsPlainAndMarkedIncomplete(t *testing.T) {
 		ManifestSHA:  "abc",
 		Layout:       importer.PatchLayoutLayeredFS,
 		ModRoot:      "FEFW-UNBURGER-No-Honorifics",
-		ZipPath:      ".local/dist/FEFW-UNBURGER-No-Honorifics-build-fefw-patch-v1-game-UNKNOWN.zip",
+		ZipPath:      ".local/dist/FEFW-UNBURGER-No-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
 		Validation: importer.PatchValidation{
 			AssetsGenerated: true, BinariesValidated: true, PackageAssembled: true,
 			LoaderConfirmed: "UNKNOWN_NOT_TESTED", InGameConfirmed: "UNKNOWN_NOT_TESTED", Runtime: "UNKNOWN_NOT_TESTED",
@@ -353,11 +353,11 @@ func TestPatchResultsListEveryDistDeliverable(t *testing.T) {
 	m.opKind = opPatch
 	dist := ".local/dist"
 	paths := []string{
-		dist + "/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-game-UNKNOWN.zip",
-		dist + "/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-game-UNKNOWN.zip",
-		dist + "/FEFW-UNBURGER-FPS60-patches-build-fefw-patch-v1-game-UNKNOWN.zip",
+		dist + "/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
+		dist + "/FEFW-UNBURGER-Honorifics-exefs-patches-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
+		dist + "/FEFW-UNBURGER-FPS60-patches-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN.zip",
 		dist + "/FEFW-UNBURGER-FPS60-DB93B0125F4850601D61C3EDDE012F8EB2ECFE77.ips",
-		dist + "/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-game-UNKNOWN-BUILD_MANIFEST.json",
+		dist + "/FEFW-UNBURGER-Honorifics-build-fefw-patch-v1-mod-0.0.1-dev-game-UNKNOWN-BUILD_MANIFEST.json",
 	}
 	m.patchRes = &importer.PatchResult{
 		SchemaVersion:    1,
@@ -398,5 +398,72 @@ func TestPatchResultsListEveryDistDeliverable(t *testing.T) {
 		if rest == p || strings.Contains(rest, "/") {
 			t.Fatalf("deliverable %q is not a flat file directly in %s", p, dist)
 		}
+	}
+}
+
+func TestPatchTitleLogoToggleDefaultsAutoAndOptsOut(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(keyRunes("p"))
+	if !m.patchTitleLogo {
+		t.Fatal("title-screen plate import must default to automatic")
+	}
+	if m.patchOptions().SkipTitleLogo {
+		t.Fatalf("default options must not skip the plate: %+v", m.patchOptions())
+	}
+	view := m.View()
+	if !strings.Contains(view, "title logo") || !strings.Contains(view, "AUTO") {
+		t.Fatalf("setup does not show the automatic title logo state:\n%s", view)
+	}
+	if !strings.Contains(view, importer.TitleLogoInputRelPath) {
+		t.Fatalf("preflight does not name the documented plate path:\n%s", view)
+	}
+	m.Update(keyRunes("t"))
+	if m.patchTitleLogo {
+		t.Fatal("t did not disable the plate import")
+	}
+	if !m.patchOptions().SkipTitleLogo {
+		t.Fatalf("options do not carry the plate opt-out: %+v", m.patchOptions())
+	}
+	if !strings.Contains(m.View(), "OFF") {
+		t.Fatalf("setup does not show the plate opt-out:\n%s", m.View())
+	}
+	m.Update(keyRunes("t"))
+	if !m.patchTitleLogo || m.patchOptions().SkipTitleLogo {
+		t.Fatal("t did not restore the automatic plate import")
+	}
+}
+
+func TestPatchSetupShowsInvalidTitlePlate(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(keyRunes("p"))
+	// Preflight in the fixture has no staged plate; inject the invalid state the
+	// importer would report for a wrong-size file.
+	pre := *m.patchPre
+	pre.TitleLogo = importer.TitleLogoOption{
+		Path:    importer.TitleLogoInputRelPath,
+		Present: true,
+		Width:   700,
+		Height:  280,
+		Error:   "700x280 is not the locked 1400x560",
+	}
+	m.patchPre = &pre
+	view := m.View()
+	if !strings.Contains(view, "FAIL") {
+		t.Fatalf("an invalid plate is not shown as a failure:\n%s", view)
+	}
+	if !strings.Contains(view, "title-screen plate rejected") {
+		t.Fatalf("the invalid plate diagnostic is missing:\n%s", view)
+	}
+}
+
+func TestHelpMentionsTitleLogoPath(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(keyRunes("?"))
+	view := m.View()
+	if !strings.Contains(view, "TITLE SCREEN") {
+		t.Fatalf("help has no title-screen section:\n%s", view)
+	}
+	if !strings.Contains(view, importer.TitleLogoInputRelPath) {
+		t.Fatalf("help does not document the plate path:\n%s", view)
 	}
 }

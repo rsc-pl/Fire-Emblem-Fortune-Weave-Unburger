@@ -1,7 +1,7 @@
 // Command fefw-p01c is the offline P01C role/speaker evidence, census,
-// migration and editorial package tool for the Fire Emblem: Fortune's Weave
-// message corpus. It never translates, edits natural English, or writes source
-// assets.
+// migration and editorial package tool for the Fire Emblem: Myriad Purples,
+// a Thousand Crimsons message corpus. It never translates, edits natural
+// English, or writes source assets.
 package main
 
 import (

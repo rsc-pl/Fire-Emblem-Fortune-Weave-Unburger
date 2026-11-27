@@ -350,6 +350,9 @@ func Build(corp *Corpus) (*ImportResult, error) {
 		return nil, err
 	}
 	res.ManifestBytes = b
+	if err := checkShardPathCollisions(res.Shards); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 

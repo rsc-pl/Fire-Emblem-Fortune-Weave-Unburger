@@ -254,6 +254,9 @@ func BuildP01C(corp *Corpus, ctx *P01BContext) (*P01CResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkShardPathCollisions(res.Shards); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 

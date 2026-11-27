@@ -795,21 +795,15 @@ func ClassifyBank(bank Bank, records []Record, enr *P01BContext) ([]ShardGroup, 
 	if ratio(lib) >= 0.60 {
 		groups := map[string][]int{}
 		for i := 0; i < n; i++ {
-			parts := strings.Split(labels[i], "_")
-			key := "other"
-			if len(parts) >= 4 {
-				key = strings.Join(parts[:4], "_")
-			} else if len(parts) >= 2 {
-				key = strings.Join(parts[:2], "_")
-			}
+			key := libraryGuideGroupKey(labels[i])
 			groups[key] = append(groups[key], i)
 		}
 		var out []ShardGroup
 		for key, idx := range groups {
-			out = append(out, ShardGroup{Path: "other/library-guide/" + safeName(key) + "/" + safeName(bank.Name) + ".json", Function: "other", Indices: idx})
+			out = append(out, ShardGroup{Path: "other/library-guide/" + LibraryGuideDirName(key) + "/" + safeName(bank.Name) + ".json", Function: "other", Indices: idx})
 		}
 		sortGroups(out)
-		cl.Category, cl.Rule = "other", "dominant label namespace MID_LGV_/MID_LGA_ (library guide)"
+		cl.Category, cl.Rule = "other", "dominant label namespace MID_LGV_/MID_LGA_ (library guide, case-neutral shard directory)"
 		cl.Evidence = append(cl.Evidence, fmt.Sprintf("MID_LGV_=%d MID_LGA_=%d of %d", countPrefix(labels, "MID_LGV"), countPrefix(labels, "MID_LGA"), n))
 		cl.ShardCount = len(out)
 		return out, cl

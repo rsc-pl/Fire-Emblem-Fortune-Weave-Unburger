@@ -1,6 +1,6 @@
 // Command fefw-importer is the offline technical adapter for the Fire Emblem:
-// Fortune's Weave message corpus. It never translates, never edits natural
-// English and never writes to the immutable source tree.
+// Myriad Purples, a Thousand Crimsons message corpus. It never translates,
+// never edits natural English and never writes to the immutable source tree.
 package main
 
 import (
@@ -47,6 +47,8 @@ func main() {
 	targetVersion := fs.String("target-version", "UNKNOWN", "recorded target game version (never inferred)")
 	noUndub := fs.Bool("no-undub", false, "build without the default Japanese-voice (undub) exefs and romfs patches")
 	fps := fs.Bool("fps", false, "opt in: also build the separate 60 FPS timing IPS and FPS archive (default off)")
+	titleLogo := fs.String("title-logo", "", "title-screen plate PNG (default: "+importer.TitleLogoInputRelPath+"); missing file keeps the shipped logo")
+	noTitleLogo := fs.Bool("no-title-logo", false, "ignore a present title-screen plate and keep the shipped logo")
 	_ = fs.Parse(os.Args[2:])
 	cfg.DryRun = *dryRun
 	cfg.Recompress = *recompress
@@ -69,7 +71,7 @@ func main() {
 	case "validate":
 		runValidate(cfg, *freshImport)
 	case "patch":
-		runPatch(cfg, *edition, *patchOut, *patchDist, *patchOverlay, *patchLayout, *buildVersion, *targetVersion, *noUndub, *fps)
+		runPatch(cfg, *edition, *patchOut, *patchDist, *patchOverlay, *patchLayout, *buildVersion, *targetVersion, *noUndub, *fps, *titleLogo, *noTitleLogo)
 	case "consumer-map":
 		if err := importer.WriteRuntimeConsumerMap(cfg); err != nil {
 			fatal(err)
@@ -99,6 +101,10 @@ commands:
   patch        synchronize the canonical manifest, then build one edition
                (final archives are written directly to .local/dist; pass
                --fps to add the separate opt-in 60 FPS IPS and FPS archive)
+               The title-screen plate PNG tracked at
+               assets/title-logo/Title_TitleLogo_USen.png (1400x560 RGBA) is
+               imported automatically when present; override with
+               --title-logo PATH, or --no-title-logo to keep the shipped logo.
   consumer-map write RUNTIME_CONSUMER_MAP.json (UNKNOWN_NOT_TESTED)
   hash <path>  print SHA-256 and size for files/directories
   doctor       report local toolchain and source presence
@@ -267,7 +273,7 @@ func runValidate(cfg importer.Config, freshImport bool) {
 	}
 }
 
-func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, buildVersion, targetVersion string, noUndub, fps bool) {
+func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, buildVersion, targetVersion string, noUndub, fps bool, titleLogo string, noTitleLogo bool) {
 	opt := importer.PatchOptions{
 		Config:        cfg,
 		Edition:       importer.EnglishEdition(edition),
@@ -279,6 +285,8 @@ func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, bu
 		TargetVersion: targetVersion,
 		NoUndub:       noUndub,
 		BuildFPS:      fps,
+		TitleLogoPath: titleLogo,
+		SkipTitleLogo: noTitleLogo,
 	}
 	if cfg.DryRun {
 		pre, err := importer.PatchPreflight(opt)
@@ -287,6 +295,17 @@ func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, bu
 		}
 		fmt.Printf("patch preflight: edition=%s output=%s dist=%s mod_root=%s sources=%t ledger=%t overlay=%t\n",
 			pre.Edition, pre.OutputDir, pre.DistDir, pre.ModRoot, pre.SourcesStaged, pre.LedgerPresent, pre.OverlayPresent)
+		if pre.TitleLogo.Present {
+			state := "valid"
+			if pre.TitleLogo.Error != "" {
+				state = "INVALID: " + pre.TitleLogo.Error
+			} else if pre.TitleLogo.Disabled {
+				state = "present but disabled by --no-title-logo"
+			}
+			fmt.Printf("title logo: %s %dx%d %s (%s)\n", pre.TitleLogo.Path, pre.TitleLogo.Width, pre.TitleLogo.Height, pre.TitleLogo.SHA256, state)
+		} else {
+			fmt.Printf("title logo: no plate at %s; the shipped logo is kept\n", pre.TitleLogo.Path)
+		}
 		if pre.ZipPath != "" {
 			fmt.Printf("patch archive: %s\n", pre.ZipPath)
 		}
@@ -336,6 +355,12 @@ func runPatch(cfg importer.Config, edition, outDir, distDir, overlay, layout, bu
 	}
 	if res.FPS60Path != "" {
 		fmt.Printf("deliverable: %s (%s, %d bytes)\n", res.FPS60Path, res.FPS60SHA, res.FPS60Size)
+	}
+	if res.TitleLogoPath != "" {
+		fmt.Printf("title screen: %s (%s)\n", res.TitleLogoPath, res.TitleLogoSHA)
+		fmt.Printf("title screen plate: %s (%s)\n", res.TitleLogoInputPath, res.TitleLogoInputSHA)
+	} else {
+		fmt.Printf("title screen: shipped logo kept (no prepared plate)\n")
 	}
 	if res.ExeFSPath == "" {
 		fmt.Printf("undub: disabled for this build\n")

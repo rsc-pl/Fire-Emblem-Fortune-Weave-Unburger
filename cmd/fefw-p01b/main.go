@@ -1,6 +1,7 @@
 // Command fefw-p01b is the offline P01B evidence, enrichment, classification
-// and migration tool for the Fire Emblem: Fortune's Weave message corpus.
-// It never translates, edits natural English, or writes to source assets.
+// and migration tool for the Fire Emblem: Myriad Purples, a Thousand Crimsons
+// message corpus. It never translates, edits natural English, or writes to
+// source assets.
 package main
 
 import (

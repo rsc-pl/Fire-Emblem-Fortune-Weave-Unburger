@@ -8,10 +8,16 @@ import (
 	"strings"
 )
 
-// ModVersionFileName is the version source at the project root.
-// It is read at build time and is never written by the builder, the installer
-// or the archive publisher.
+// ModVersionFileName is the single authoritative version source at the project
+// root. It is read at build time and is never written by the builder, the
+// installer or the archive publisher. A bare file named "version" is not read:
+// a second, competing version source would make the build ambiguous, so its
+// presence is rejected by LoadModVersion instead of being silently ignored.
 const ModVersionFileName = "version.txt"
+
+// bareVersionFileName is the extension-less spelling that must never become a
+// second version source. It is only used to detect that ambiguity.
+const bareVersionFileName = "version"
 
 // UNBURGER title branding. The patch may only emit one of two exact values for
 // the authenticated title record: the compatibility literal or the versioned
@@ -35,9 +41,21 @@ var unresolvedPlaceholderRE = regexp.MustCompile(`\{\{[^{}]*\}\}`)
 // LoadModVersion reads <projectRoot>/version.txt and returns the trimmed
 // semantic version. A missing file, an empty file or an invalid value is a
 // hard error: the caller must fail closed instead of inventing a version.
+//
+// The version is the mod version owned by the project. It is independent of
+// the patch build version (BuildVersion) and of the recorded game version
+// (TargetVersion), title id and region, which are never used to derive it.
 func LoadModVersion(projectRoot string) (string, error) {
 	if strings.TrimSpace(projectRoot) == "" {
 		projectRoot = "."
+	}
+	// A bare "version" file beside version.txt would be a second, competing
+	// source. Refuse it instead of choosing one silently.
+	if _, err := os.Lstat(filepath.Join(projectRoot, bareVersionFileName)); err == nil {
+		return "", fmt.Errorf("ambiguous version source: both %s and %s exist at the project root (%s); keep only %s and delete %s so the build reads exactly one version",
+			ModVersionFileName, bareVersionFileName, projectRoot, ModVersionFileName, bareVersionFileName)
+	} else if !os.IsNotExist(err) {
+		return "", fmt.Errorf("%s: inspect %s: %w", ModVersionFileName, bareVersionFileName, err)
 	}
 	path := filepath.Join(projectRoot, ModVersionFileName)
 	raw, err := os.ReadFile(path)
@@ -54,8 +72,8 @@ func LoadModVersion(projectRoot string) (string, error) {
 			ModVersionFileName, path)
 	}
 	if !modVersionSemverRE.MatchString(version) {
-		return "", fmt.Errorf("%s contains %q, which is not a valid semantic version: expected MAJOR.MINOR.PATCH with optional -prerelease and +build metadata (for example 0.1.0 or 0.2.0-rc.1)",
-			ModVersionFileName, version)
+		return "", fmt.Errorf("%s contains %q (%s), which is not a valid semantic version: expected MAJOR.MINOR.PATCH with optional -prerelease and +build metadata (for example 0.1.0 or 0.2.0-rc.1)",
+			ModVersionFileName, version, path)
 	}
 	return version, nil
 }

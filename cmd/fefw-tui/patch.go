@@ -44,6 +44,7 @@ func (m *Model) patchOptions() importer.PatchOptions {
 		TargetVersion: "UNKNOWN",
 		NoUndub:       !m.patchUndub,
 		BuildFPS:      m.patchFPS,
+		SkipTitleLogo: !m.patchTitleLogo,
 	}
 }
 
@@ -134,6 +135,14 @@ func (m *Model) handlePatchSetupKey(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.notice = "60 FPS artifact disabled (default)"
 		}
+	case "t":
+		m.patchTitleLogo = !m.patchTitleLogo
+		m.refreshPatchPreflight()
+		if m.patchTitleLogo {
+			m.notice = "title-screen plate import enabled (used when the PNG is present)"
+		} else {
+			m.notice = "title-screen plate import disabled for the next build"
+		}
 	case "o":
 		m.patchOutputBefore = m.patchOutput.Value()
 		m.patchEditing = true
@@ -170,6 +179,7 @@ func (m *Model) patchSetupView() string {
 	lines = append(lines, m.patchInputsLines()...)
 	lines = append(lines, "  "+m.patchUndubLine())
 	lines = append(lines, "  "+m.patchFPSLine())
+	lines = append(lines, "  "+m.patchTitleLogoLine())
 	lines = append(lines, "")
 
 	lines = append(lines, m.section("output", w))
@@ -220,6 +230,34 @@ func (m *Model) patchFPSLine() string {
 	}
 	return m.st.Label.Render(padRight("fps 60", 10)) + " " + m.st.Value.Render(state) +
 		m.st.Muted.Render(" · "+detail+" · f toggles")
+}
+
+func (m *Model) patchTitleLogoLine() string {
+	state := "AUTO"
+	detail := "no plate found; the shipped logo is kept"
+	if m.patchPre != nil && m.patchPre.TitleLogo.Present {
+		state = "IMPORT"
+		detail = fmt.Sprintf("%dx%d · %s", m.patchPre.TitleLogo.Width, m.patchPre.TitleLogo.Height,
+			shortDigest(m.patchPre.TitleLogo.SHA256))
+		if m.patchPre.TitleLogo.Error != "" {
+			state = "FAIL"
+			detail = "invalid plate: " + m.patchPre.TitleLogo.Error
+		}
+	}
+	if !m.patchTitleLogo {
+		state = "OFF"
+		detail = "present plate ignored for the next build"
+	}
+	return m.st.Label.Render(padRight("title logo", 10)) + " " + m.st.Value.Render(state) +
+		m.st.Muted.Render(" · "+detail+" · t toggles")
+}
+
+// shortDigest renders a leading digest fragment for a compact status line.
+func shortDigest(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
 }
 
 func (m *Model) patchInputsLines() []string {
@@ -333,6 +371,18 @@ func (m *Model) patchPreflightLines() []string {
 			lines = append(lines, "  "+m.badge("FAIL")+" "+m.st.Failure.Render("no-honorifics overlay is not available"))
 		}
 	}
+	switch {
+	case !pre.TitleLogo.Present:
+		lines = append(lines, "  "+m.badge("INFO")+" "+m.st.Muted.Render(
+			"no title-screen plate at "+pre.TitleLogo.Path+"; the shipped logo is kept"))
+	case pre.TitleLogo.Error != "":
+		lines = append(lines, "  "+m.badge("FAIL")+" "+m.st.Failure.Render(truncateANSI(
+			"title-screen plate rejected: "+pre.TitleLogo.Error, maxInt(12, m.width-10))))
+	default:
+		lines = append(lines, "  "+m.badge("PASS")+" "+m.st.Value.Render(fmt.Sprintf(
+			"title-screen plate ready · %dx%d · %s", pre.TitleLogo.Width, pre.TitleLogo.Height,
+			shortDigest(pre.TitleLogo.SHA256))))
+	}
 	for _, e := range pre.Errors {
 		lines = append(lines, "  "+m.badge("FAIL")+" "+m.st.Failure.Render(truncateANSI(e, maxInt(12, m.width-10))))
 	}
@@ -362,6 +412,7 @@ func (m *Model) patchSetupHints() string {
 		m.hint("e", "edition"),
 		m.hint("u", "undub"),
 		m.hint("f", "60 FPS"),
+		m.hint("t", "title logo"),
 		m.hint("o", "output"),
 		m.hint("r", "refresh"),
 		m.hint("enter", "build"),
@@ -559,7 +610,7 @@ func (m *Model) patchFinishedBody(width int) []string {
 		m.metric("records", fmt.Sprintf("%s composed · %s changed · %s unchanged · %s not emitted",
 			comma(res.Records), comma(res.Changed), comma(res.Unchanged), comma(res.NotEmitted)), cw),
 		m.metric("empty", fmt.Sprintf("%s intentionally empty emitted string(s)", comma(res.Empty)), cw),
-		m.metric("fallbacks", comma(res.Fallbacks), cw),
+		m.metric("safety", fmt.Sprintf("%s fallback · %s rejected real_en", comma(res.Fallbacks), comma(res.Rejections)), cw),
 		m.metric("overrides", comma(res.Overrides), cw),
 		m.metric("source repairs", comma(res.OfficialRepair), cw),
 		m.metric("exefs patch", exefsSummary(res), cw),
@@ -583,6 +634,9 @@ func (m *Model) patchFinishedBody(width int) []string {
 	}
 	if res.ExeFSPath == "" {
 		lines = append(lines, "  "+m.st.Muted.Render("undub: excluded from this build"))
+	}
+	if res.TitleLogoPath != "" {
+		lines = append(lines, "  "+m.st.Muted.Render("title screen: replaced from "+res.TitleLogoInputPath))
 	}
 	if res.FPS60Path != "" {
 		lines = append(lines, "  "+m.st.Muted.Render("fps 60: separate "+importer.PatchFPSModDir()+" add-on; enable it separately and use only at a 60 Hz present rate"))
@@ -688,6 +742,7 @@ func patchResultReport(res *importer.PatchResult) string {
 		res.Records, res.Changed, res.Unchanged, res.NotEmitted)
 	fmt.Fprintf(&b, "  emitted empty: %d   safety fallbacks: %d   overrides: %d\n",
 		res.Empty, res.Fallbacks, res.Overrides)
+	fmt.Fprintf(&b, "  unsafe real_en rejections: %d (release-ready blocked)\n", res.Rejections)
 	fmt.Fprintf(&b, "  source repairs: %d\n", res.OfficialRepair)
 	if res.ExeFSPath != "" {
 		fmt.Fprintf(&b, "  exefs patch: %s (%s, %d bytes, build %s)\n",
@@ -702,6 +757,12 @@ func patchResultReport(res *importer.PatchResult) string {
 			res.RomFSVoiceMapped, res.RomFSVoiceEntries, res.RomFSVoiceUnmapped)
 	} else {
 		fmt.Fprintf(&b, "  romfs voice: disabled\n")
+	}
+	if res.TitleLogoPath != "" {
+		fmt.Fprintf(&b, "  title logo: %s (%s)\n", res.TitleLogoPath, res.TitleLogoSHA)
+		fmt.Fprintf(&b, "  title logo plate: %s (%s)\n", res.TitleLogoInputPath, res.TitleLogoInputSHA)
+	} else {
+		fmt.Fprintf(&b, "  title logo: shipped logo kept (no prepared plate)\n")
 	}
 	fmt.Fprintf(&b, "  files: %d written / %d reused / %d stale removed\n",
 		res.Files, res.ReusedFiles, res.StaleRemoved)

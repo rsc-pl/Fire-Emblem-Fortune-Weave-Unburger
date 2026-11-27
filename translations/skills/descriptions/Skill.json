@@ -3259,10 +3259,10 @@
       "text": {
         "jp": "自分のHPが<#TAG:0001:0000:0000:>以上で、HPが0に\nなるようなダメージを受けた時、\n幸運％で発動　HPが<#TAG:0001:0001:0000:>残る",
         "official_en": "If unit's HP ≥ <#TAG:0001:0000:0000:> and damage would\nreduce it to 0, leaves unit with 1 HP.\nTrigger % = Lck.",
-        "real_en": null
+        "real_en": "If HP is at least <#TAG:0001:0000:0000:> and damage would\nreduce it to 0, it has a Lck% chance to survive\nwith <#TAG:0001:0001:0000:> HP."
       },
       "review": {
-        "status": "UNREVIEWED"
+        "status": "CHANGE"
       }
     },
     {
@@ -6931,7 +6931,7 @@
       "text": {
         "jp": "周囲<#TAG:0001:0000:0000:>マスにいる敵の\n「冥府の加護」を無効化する",
         "official_en": "Neutralizes Underworld Boon on foes within\n<#TAG:0001:0000:0000:> <#TAG:0004:0000:000F:050073706163650600737061636573>.",
-        "real_en": "Negates Blessing of the Underworld on foes\nwithin <#TAG:0001:0000:0000:> <#TAG:0004:0000:000F:050073706163650600737061636573>."
+        "real_en": "Negates Underworld Boon on foes\nwithin <#TAG:0001:0000:0000:> <#TAG:0004:0000:000F:050073706163650600737061636573>."
       },
       "review": {
         "status": "CHANGE"
@@ -6982,10 +6982,10 @@
       "text": {
         "jp": "「冥府の加護」を無効化する",
         "official_en": "Neutralizes Underworld Boon.",
-        "real_en": "Neutralizes Blessing of the Underworld."
+        "real_en": null
       },
       "review": {
-        "status": "CHANGE"
+        "status": "KEEP"
       }
     },
     {
@@ -8104,10 +8104,10 @@
       "text": {
         "jp": "チェイエンが隣接中、\n自分の命中<#TAG:0001:0000:0000:>",
         "official_en": "Grants Hit<#TAG:0001:0000:0000:> to unit when adjacent\nto Chiara.",
-        "real_en": null
+        "real_en": "Grants Hit<#TAG:0001:0000:0000:> to unit when adjacent\nto Cheyenne."
       },
       "review": {
-        "status": "UNREVIEWED"
+        "status": "CHANGE"
       }
     },
     {
@@ -8155,10 +8155,10 @@
       "text": {
         "jp": "チルネシュが隣接中、\n自分の回避<#TAG:0001:0000:0000:>",
         "official_en": "Grants Avo<#TAG:0001:0000:0000:> to unit when adjacent\nto Churness.",
-        "real_en": null
+        "real_en": "Grants Avo<#TAG:0001:0000:0000:> to unit when adjacent\nto Chirnesh."
       },
       "review": {
-        "status": "UNREVIEWED"
+        "status": "CHANGE"
       }
     },
     {
@@ -8512,7 +8512,7 @@
       "text": {
         "jp": "部隊にいる時、\n探索の結果が極めて\nPERFECTになりやすくなる",
         "official_en": "Search results are exceedingly more likely\nto be perfect.",
-        "real_en": "While in the squad, exploration results\nare extremely likely to be PERFECT."
+        "real_en": "While in the squad, exploration results\nare far more likely to be PERFECT."
       },
       "review": {
         "status": "CHANGE"
@@ -8818,7 +8818,7 @@
       "text": {
         "jp": "装備可能な戦技の数<#TAG:0001:0000:0000:>",
         "official_en": "Unit can equip <#TAG:0001:0000:0000:> combat arts.",
-        "real_en": "Grants <#TAG:0001:0000:0000:> to combat art slots."
+        "real_en": "Equippable combat arts: <#TAG:0001:0000:0000:>."
       },
       "review": {
         "status": "CHANGE"
@@ -14377,7 +14377,7 @@
       "text": {
         "jp": "計略の回数<#TAG:0001:0000:0000:>",
         "official_en": "Grants <#TAG:0001:0000:0000:> use to gambits.",
-        "real_en": "Grants <#TAG:0001:0000:0000:> use to gambits."
+        "real_en": "Available gambit uses: <#TAG:0001:0000:0000:>."
       },
       "review": {
         "status": "CHANGE"
@@ -22129,7 +22129,7 @@
       "text": {
         "jp": "自分が後攻になる\n戦闘時、防御力<#TAG:0001:0000:0000:>",
         "official_en": "Foe attacks first. Grants Shld<#TAG:0001:0000:0000:>\nduring combat.",
-        "real_en": "Grants Shld<#TAG:0001:0000:0000:> in combat\nwhen the foe attacks first."
+        "real_en": "Foe attacks first. Grants Shld<#TAG:0001:0000:0000:>\nduring combat."
       },
       "review": {
         "status": "CHANGE"
@@ -24781,10 +24781,10 @@
       "text": {
         "jp": "敵の「冥府の加護」を無効化して\nダメージ計算する",
         "official_en": "Calculates damage as if foe's\nUnderworld Boon is negated.",
-        "real_en": "Calculates damage as if foe's\nBlessing of the Underworld is negated."
+        "real_en": null
       },
       "review": {
-        "status": "CHANGE"
+        "status": "KEEP"
       }
     },
     {
@@ -27535,7 +27535,7 @@
       "text": {
         "jp": "自分が後攻になる\n戦闘時、回避<#TAG:0001:0000:0000:>",
         "official_en": "Foe attacks first. Grants Avo<#TAG:0001:0000:0000:>\nduring combat.",
-        "real_en": "Grants Avo<#TAG:0001:0000:0000:> in combat\nwhen the foe attacks first."
+        "real_en": "Foe attacks first. Grants Avo<#TAG:0001:0000:0000:>\nduring combat."
       },
       "review": {
         "status": "CHANGE"
@@ -30544,7 +30544,7 @@
       "text": {
         "jp": "範囲にいる味方に\n「大技」を付与する\n（次の自分のフェイズまで）",
         "official_en": "Grants Power Arts to allies in range\nuntil unit's next phase.",
-        "real_en": "Grants Major Technique to allies in range\nuntil unit's next phase."
+        "real_en": "Grants Power Move to allies in range\nuntil unit's next phase."
       },
       "review": {
         "status": "CHANGE"
@@ -31207,10 +31207,10 @@
       "text": {
         "jp": "命中させた時、\n敵の「冥府の加護」を無効化する\n（1回戦闘すると元に戻る）",
         "official_en": "If unit's attack hits, neutralizes\nUnderworld Boon on foe through\ntheir next combat.",
-        "real_en": "If unit's attack hits, neutralizes\nBlessing of the Underworld on foe through\ntheir next combat."
+        "real_en": null
       },
       "review": {
-        "status": "CHANGE"
+        "status": "KEEP"
       }
     },
     {
@@ -31921,10 +31921,10 @@
       "text": {
         "jp": "攻撃時、<#TAG:0001:0000:0000:>％で発動\n攻撃力<#TAG:0001:0001:0000:>　命中<#TAG:0001:0002:0000:>",
         "official_en": "Grants Atk<#TAG:0001:0001:0000:>, Hit<#TAG:0001:0001:0000:> when attacking.\nTrigger % = <#TAG:0001:0000:0000:>.",
-        "real_en": "Grants Atk<#TAG:0001:0001:0000:> and Hit<#TAG:0001:0001:0000:> when attacking\n(trigger chance: <#TAG:0001:0000:0000:>%)."
+        "real_en": "Grants Atk<#TAG:0001:0001:0000:> and Hit<#TAG:0001:0002:0000:> when attacking\n(trigger chance: <#TAG:0001:0000:0000:>%)."
       },
       "review": {
-        "status": "UNREVIEWED"
+        "status": "CHANGE"
       }
     },
     {
@@ -36613,7 +36613,7 @@
       "text": {
         "jp": "1ターン、戦闘時、敵の「冥府の加護」を無効化",
         "official_en": "Neutralizes Underworld Boon on foe for 1 turn.",
-        "real_en": "For 1 turn, negates the foe's Blessing\nof the Underworld during combat."
+        "real_en": "For 1 turn, negates the foe's\nUnderworld Boon during combat."
       },
       "review": {
         "status": "CHANGE"
@@ -45130,7 +45130,7 @@
       "text": {
         "jp": "戦闘時、敵の「冥府の加護」を\n無効化する",
         "official_en": "Neutralizes Underworld Boon on foe\nduring combat.",
-        "real_en": "During combat, negates the foe's\nBlessing of the Underworld."
+        "real_en": "During combat, negates the foe's\nUnderworld Boon."
       },
       "review": {
         "status": "CHANGE"

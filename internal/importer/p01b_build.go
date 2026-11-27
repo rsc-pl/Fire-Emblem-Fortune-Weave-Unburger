@@ -251,6 +251,9 @@ func BuildP01B(corp *Corpus, ctx *P01BContext) (*P01BResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := checkShardPathCollisions(res.Shards); err != nil {
+		return nil, err
+	}
 	// Totals that do not depend on text attributes.
 	for _, br := range res.BankReports {
 		res.Totals.SpeakerCandidate += br.SpeakerStates["CANDIDATE_UNVERIFIED"]

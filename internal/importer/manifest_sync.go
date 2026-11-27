@@ -160,6 +160,11 @@ func SyncCanonicalManifest(ctx context.Context, cfg Config, corp *Corpus, editio
 	for _, collision := range sameFileCaseCollisions(cfg.TranslationsDir, manifestByPath) {
 		fail("shard identity collision: %s; resolve the shard layout before building", collision)
 	}
+	// Case-distinct paths are reported by the import/build path
+	// (checkShardPathCollisions) and by the standalone candidate verifier. They
+	// are deliberately NOT fatal here: the installed editorial corpus may still
+	// carry a legacy case-distinct pair, and a patch build must keep working
+	// until the corpus layout itself is migrated.
 	if len(res.Errors) > 0 {
 		res.Status = "FAIL"
 		return res, nil
