@@ -709,7 +709,7 @@
       "text": {
         "jp": "付近を焼き尽くす炎の上級魔法",
         "official_en": "Advanced fire magic that incinerates\nan enemy.",
-        "real_en": "Advanced fire magic that burns everything nearby."
+        "real_en": "Advanced fire magic that\nburns everything nearby."
       },
       "review": {
         "status": "CHANGE"
@@ -1015,7 +1015,7 @@
       "text": {
         "jp": "氷結の刃が敵を襲う氷の上級魔法",
         "official_en": "Advanced ice magic that attacks an enemy\nwith sliding ice blades.",
-        "real_en": "Advanced ice magic that strikes a foe with a blade of ice."
+        "real_en": "Advanced ice magic that strikes\na foe with a blade of ice."
       },
       "review": {
         "status": "CHANGE"
@@ -1066,7 +1066,7 @@
       "text": {
         "jp": "鋭い魔力の矢が敵を襲う魔法",
         "official_en": "Magic that attacks a foe with mystical\narrows.",
-        "real_en": "Magic that attacks a foe with a sharp arrow of magical energy."
+        "real_en": "Magic that attacks a foe with\na sharp arrow of magical energy."
       },
       "review": {
         "status": "CHANGE"
@@ -1117,7 +1117,7 @@
       "text": {
         "jp": "全てを浄化する炎の最上級魔法",
         "official_en": "The highest tier of fire magic that purifies\nwith a blazing strike.",
-        "real_en": "The highest tier of fire magic, capable of purifying everything."
+        "real_en": "The highest tier of fire magic,\ncapable of purifying everything."
       },
       "review": {
         "status": "CHANGE"
@@ -1474,7 +1474,7 @@
       "text": {
         "jp": "巨大な顎がすべてを噛み砕く\n敵の耐物でダメージ計算する",
         "official_en": "Summons giant stone jaws that crush a foe.\nCalculates damage based on foe's Prt.",
-        "real_en": "Enormous jaws crush everything they bite. Calculates damage using the foe's Prt."
+        "real_en": "Enormous jaws crush everything they bite.\nCalculates damage using the foe's Prt."
       },
       "review": {
         "status": "CHANGE"
@@ -1525,7 +1525,7 @@
       "text": {
         "jp": "珪素の礫によって対象を攻撃する\n攻撃が必ず命中する\n敵の耐物でダメージ計算する",
         "official_en": "Attacks a foe with a silicon stone.\nGuaranteed to hit. Calculates damage\nbased on foe's Prt.",
-        "real_en": "Attacks a foe with pebbles of silicon. The attack always hits. Calculates damage using the foe's Prt."
+        "real_en": "Attacks a foe with pebbles of silicon.\nThe attack always hits.\nCalculates damage using the foe's Prt."
       },
       "review": {
         "status": "CHANGE"
@@ -1576,7 +1576,7 @@
       "text": {
         "jp": "巨大な腕の攻撃で対象を叩き潰す\n敵の耐物でダメージ計算する",
         "official_en": "Summons a giant arm of stone to crush a\nfoe. Calculates damage based on foe's Prt.",
-        "real_en": "Crushes the target with an enormous arm. Calculates damage using the foe's Prt."
+        "real_en": "Crushes the target with an enormous arm.\nCalculates damage using the foe's Prt."
       },
       "review": {
         "status": "CHANGE"
@@ -2392,7 +2392,7 @@
       "text": {
         "jp": "清浄なる光で攻撃する神聖魔法\n冥魔有効",
         "official_en": "Sacred magic that attacks with a ball of\npure light. Effective vs. undead.",
-        "real_en": "Sacred magic that attacks with pure light. Effective against nether demons."
+        "real_en": "Sacred magic that attacks with pure light.\nEffective against nether demons."
       },
       "review": {
         "status": "CHANGE"
@@ -2494,7 +2494,7 @@
       "text": {
         "jp": "星の光が対象を薙ぎ払う神聖魔法\n冥魔有効",
         "official_en": "Sacred magic that strikes a foe with a\nconcentrated beam of starlight.\nEffective vs. undead.",
-        "real_en": "Sacred magic that sweeps a target with starlight. Effective against nether demons."
+        "real_en": "Sacred magic that sweeps a foe with starlight.\nEffective against nether demons."
       },
       "review": {
         "status": "CHANGE"
@@ -2800,10 +2800,10 @@
       "text": {
         "jp": "聖なる障壁が味方を守る神聖魔法\n味方が次の戦闘で受けるダメージを\n半減する",
         "official_en": "Sacred magic that protects an ally with a\nholy barrier. Ally takes half damage during\ntheir next combat.",
-        "real_en": null
+        "real_en": "Sacred magic that protects an ally with a\nholy barrier. Halves damage to that ally\nduring the next combat."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -3004,7 +3004,7 @@
       "text": {
         "jp": "魔道を封じる神聖魔法\n敵を魔封状態にする",
         "official_en": "Sacred magic that suppresses the magic\nability of others. Inflicts Silence on a foe.",
-        "real_en": "Sacred magic that suppresses the magic\nability of others. Inflicts Magic Seal on a foe."
+        "real_en": "Sacred magic that suppresses the magic ability\nof others. Inflicts Magic Seal on a foe."
       },
       "review": {
         "status": "CHANGE"
@@ -4024,10 +4024,10 @@
       "text": {
         "jp": "必殺の一撃発生時、\n与えたダメージの1/3HPを回復する",
         "official_en": "If unit makes a critical, unit recovers HP\nequal to a third of damage they deal.",
-        "real_en": null
+        "real_en": "On a critical hit, restores HP to the unit\nequal to a third of the damage dealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -6166,7 +6166,7 @@
       "text": {
         "jp": "各地の鉱山で産出される鉱石\n抽出した物質を添加することで\n武器の強化を行うことができる",
         "official_en": "A common ore found throughout the\nland. Known as a cornerstone in\nsmithing materials.",
-        "real_en": "Ore produced in mines throughout the land. Extracted substances can be added to strengthen weapons."
+        "real_en": "Ore mined throughout the land. Substances\nextracted from it can be added to weapons\nto strengthen them."
       },
       "review": {
         "status": "CHANGE"
@@ -8563,7 +8563,7 @@
       "text": {
         "jp": "リル海で獲れる魚。極めて癖の\n強い味で、これをどう抑え込む\nかが料理人の腕の見せ所",
         "official_en": "A fish found in the Lir Sea. Known for its\ndistinct flavor, it can only be prepared\nproperly by expert chefs.",
-        "real_en": "A fish from the Lir Sea with an intense,\npeculiar flavor. A chef's skill is judged\nby how well they tame it."
+        "real_en": "A fish from the Lir Sea with an intense,\npeculiar flavor. Taming it is a true test\nof a chef's skill."
       },
       "review": {
         "status": "CHANGE"
@@ -9736,7 +9736,7 @@
       "text": {
         "jp": "温暖で湿潤な環境を好む植物\n収穫後の地下茎は保存性もよく、\n食用として広く利用される",
         "official_en": "A plant that thrives in humid habitats.\nIts rhizomes store well and are a great\nsource of nutrients.",
-        "real_en": "A plant that favors warm, humid conditions. Its harvested rhizomes keep well and are widely used as food."
+        "real_en": "A plant that favors warm, humid conditions.\nIts harvested rhizomes keep well and are\nwidely used as food."
       },
       "review": {
         "status": "CHANGE"
@@ -9838,10 +9838,10 @@
       "text": {
         "jp": "ごく限られた場所でのみ生育する\n希少な植物。長く伸びた蔓の先に\n大ぶりの果実が実る",
         "official_en": "A rare plant that grows in specific areas.\nIt produces large fruit at the end of its vines.",
-        "real_en": null
+        "real_en": "A rare plant found only in a few places.\nLarge fruit grows at the tips of long vines."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -11368,7 +11368,7 @@
       "text": {
         "jp": "カスタリア地方に自生する野草\n観賞用としても利用される\n花には強い防虫作用があるらしい",
         "official_en": "A wild herb of the Castalia region. It works\nwell as an ornament or as insect repellent.",
-        "real_en": "A wild herb from Castalia, also grown for decoration. Its flowers are said to have strong insect-repelling properties."
+        "real_en": "A wild herb from Castalia, also grown\nfor decoration. Its flowers are said to\nhave strong insect-repelling properties."
       },
       "review": {
         "status": "CHANGE"
@@ -11827,10 +11827,10 @@
       "text": {
         "jp": "土塊のように見える藍藻の仲間\n半透明で弾性に富んでおり、\n他にない味わいを持つ",
         "official_en": "A green-blue algae that appears to be a\nlump of soil. It is translucent, highly elastic,\nand unique in flavor.",
-        "real_en": null
+        "real_en": "A blue-green alga resembling a lump of soil.\nIt is translucent, highly elastic,\nand has a distinctive flavor."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -11878,7 +11878,7 @@
       "text": {
         "jp": "人気のある高級な植物\n樹皮を煮込むと甘い汁が得られ、\n甘味料として利用される",
         "official_en": "A popular, luxurious plant. The bark is\nboiled to produce a high-quality sweetener.",
-        "real_en": "A prized plant whose bark is boiled to produce sweet juice used as a sweetener."
+        "real_en": "A prized plant whose bark is boiled for\nsweet juice used as a sweetener."
       },
       "review": {
         "status": "CHANGE"
@@ -12592,7 +12592,7 @@
       "text": {
         "jp": "交易により海外から持ち込まれた\nかなりの時代を感じる書物\n主に本が好きな人が喜ぶ",
         "official_en": "An ancient book imported from a faraway\nland. Primarily enjoyed by book lovers.",
-        "real_en": "A rather old book brought from overseas through trade. Primarily enjoyed by book lovers."
+        "real_en": "A rather old book imported from overseas.\nPrimarily enjoyed by book lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -12949,7 +12949,7 @@
       "text": {
         "jp": "大人の一抱えほどの太さがある\n古い遺跡から持ち出された石柱\n主に鍛錬が好きな人が喜ぶ",
         "official_en": "A small, stone pillar found in an ancient\nruin. Primarily enjoyed by training\nenthusiasts.",
-        "real_en": "A stone pillar from ancient ruins, just wide\nenough for an adult to wrap their arms around.\nPrimarily enjoyed by training enthusiasts."
+        "real_en": "A stone pillar from ancient ruins, just wide\nenough for an adult to put both arms around.\nPrimarily enjoyed by training enthusiasts."
       },
       "review": {
         "status": "CHANGE"
@@ -14326,7 +14326,7 @@
       "text": {
         "jp": "中に鉛を仕込んだ腕輪と足輪\n身に着けているだけで鍛錬になる\n主に鍛錬が好きな人が喜ぶ",
         "official_en": "Bracelets and ankle bands filled with lead\nand used in training. Primarily enjoyed\nby training enthusiasts.",
-        "real_en": "Lead-filled wrist and ankle bands that provide training simply by being worn. Primarily enjoyed by training enthusiasts."
+        "real_en": "Lead-filled wrist and ankle bands that provide\ntraining just by being worn.\nPrimarily enjoyed by training enthusiasts."
       },
       "review": {
         "status": "CHANGE"
@@ -14479,7 +14479,7 @@
       "text": {
         "jp": "東方で採れる木の樹液を用いて\n着色した鮮やかな色彩の髪留め\n主にお洒落が好きな人が喜ぶ",
         "official_en": "A vibrantly colored hair clip made of sap\nfrom a tree in the east. Primarily enjoyed\nby fashion lovers.",
-        "real_en": "A brightly colored hair clip dyed using sap from an eastern tree. Primarily enjoyed by fashion lovers."
+        "real_en": "A brightly colored hair clip dyed with sap\nfrom an eastern tree.\nPrimarily enjoyed by fashion lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -14581,7 +14581,7 @@
       "text": {
         "jp": "サバクキビを精製して得られた\n砂糖を結晶化させた高級な品\n主に甘い物が好きな人が喜ぶ",
         "official_en": "High-quality candy made from crystallizing\ndesert millet into sugar. Primarily enjoyed\nby those who love sweets.",
-        "real_en": "A premium product made by crystallizing sugar refined from desert millet. Primarily enjoyed by sweet-toothed people."
+        "real_en": "A premium product made by crystallizing\nsugar refined from desert millet.\nPrimarily enjoyed by those who love sweets."
       },
       "review": {
         "status": "CHANGE"
@@ -14632,7 +14632,7 @@
       "text": {
         "jp": "軍神すら刮目すると言われるほど\n優れた切れ味を持つ年代物の刀剣\n主に武器が好きな人が喜ぶ",
         "official_en": "An antique sword, admired by even the god\nof war. Primarily enjoyed by weapon lovers.",
-        "real_en": "An antique sword with an edge so keen that even the War God is said to take notice. Primarily enjoyed by weapon lovers."
+        "real_en": "An antique sword so sharp that even the War God\nis said to take notice.\nPrimarily enjoyed by weapon lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -14683,7 +14683,7 @@
       "text": {
         "jp": "魔道都市モルフィスで行われる\n各種行事を紹介した貴重な本\n主に本が好きな人が喜ぶ",
         "official_en": "A book detailing various events held in\nthe City of Illusion, Morfis. Primarily\nenjoyed by book lovers.",
-        "real_en": "A valuable book introducing the various events held in the magical city of Morfis. Primarily enjoyed by book lovers."
+        "real_en": "A valuable book introducing various events\nheld in the magical city of Morfis.\nPrimarily enjoyed by book lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -14887,7 +14887,7 @@
       "text": {
         "jp": "軽い病気ならば一杯飲むだけで\nたちまち治ると言われるゴーシュ\n主に発酵飲料が好きな人が喜ぶ",
         "official_en": "It's said that a single cup of ghosh can cure\nany mild illness. Primarily enjoyed by\nlovers of fermented drinks.",
-        "real_en": "A Gauche said to cure mild illnesses with a single cup. Primarily enjoyed by lovers of fermented drinks."
+        "real_en": "A Gauche said to cure mild illnesses\nwith a single cup. Primarily enjoyed by\nlovers of fermented drinks."
       },
       "review": {
         "status": "CHANGE"
@@ -15091,7 +15091,7 @@
       "text": {
         "jp": "高潔な女騎士が5人の求婚者に\n試練を課すといった内容の冒険譚\n主に本が好きな人が喜ぶ",
         "official_en": "The story of a female knight who challenged\nfive suitors to complete trials. Primarily\nenjoyed by book lovers.",
-        "real_en": "An adventure tale about an honorable female knight who sets trials for five suitors. Primarily enjoyed by book lovers."
+        "real_en": "An adventure tale of an honorable female knight\nwho sets trials for five suitors.\nPrimarily enjoyed by book lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -15244,7 +15244,7 @@
       "text": {
         "jp": "多くの戦術家の必読書とされる\n「大アウグストの戦術」の写本\n主に鍛錬が好きな人が喜ぶ",
         "official_en": "\"The Great August's Art of War,\" a must-\nread for tacticians. Primarily enjoyed by\ntraining enthusiasts.",
-        "real_en": "A manuscript copy of The Great August's Tactics, considered essential reading by many strategists. Primarily enjoyed by training enthusiasts."
+        "real_en": "A manuscript of The Great August's Tactics,\na must-read for many strategists.\nPrimarily enjoyed by training enthusiasts."
       },
       "review": {
         "status": "CHANGE"
@@ -15601,7 +15601,7 @@
       "text": {
         "jp": "表面の模様が顔に見えてくる\n奇妙な雰囲気を持った野菜の種\n主に畑仕事が好きな人が喜ぶ",
         "official_en": "Vegetable seeds with an outer shell that\nresembles a face. Primarily enjoyed by\nagriculture enthusiasts.",
-        "real_en": "Seeds of a strange vegetable whose surface markings seem to form a face. Primarily enjoyed by people who enjoy fieldwork."
+        "real_en": "Seeds of a peculiar vegetable whose surface\nmarkings seem to form a face.\nPrimarily enjoyed by fieldwork enthusiasts."
       },
       "review": {
         "status": "CHANGE"
@@ -15754,7 +15754,7 @@
       "text": {
         "jp": "異国の港での交渉方法や注意点など\n実用的な情報がまとめられた本\n主に本が好きな人が喜ぶ",
         "official_en": "A book on good business practices, from\nnegotiation to cautionary tales. Primarily\nenjoyed by book lovers.",
-        "real_en": "A practical guide to negotiations and precautions in foreign ports. Primarily enjoyed by book lovers."
+        "real_en": "A practical guide to negotiations and\nprecautions in foreign ports.\nPrimarily enjoyed by book lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -16060,7 +16060,7 @@
       "text": {
         "jp": "大物でも捕まえられそうな\nしなやかで強い鉄製の釣り竿\n主に釣りが好きな人が喜ぶ",
         "official_en": "A strong, flexible iron fishing rod that\nis sure to catch even the biggest fish.\nPrimarily enjoyed by fishing enthusiasts.",
-        "real_en": "A strong yet flexible iron fishing rod that looks capable of landing even large fish. Primarily enjoyed by fishing enthusiasts."
+        "real_en": "A strong, flexible iron fishing rod that\ncould land even large fish.\nPrimarily enjoyed by fishing enthusiasts."
       },
       "review": {
         "status": "CHANGE"
@@ -16468,7 +16468,7 @@
       "text": {
         "jp": "愛用の弓の寿命を延ばすための\n適切な手入れを行うための道具\n主に弓が好きな人が喜ぶ",
         "official_en": "A collection of tools that help one maintain\ntheir bow. Primarily enjoyed by archers.",
-        "real_en": "Tools for properly caring for a favorite bow and extending its useful life. Primarily enjoyed by archers."
+        "real_en": "Tools to properly maintain a favorite bow\nand prolong its life.\nPrimarily enjoyed by archers."
       },
       "review": {
         "status": "CHANGE"
@@ -17590,7 +17590,7 @@
       "text": {
         "jp": "青空のような爽やかな色のソウシュ\n軽い味わいでいくらでも飲める\n主に発酵飲料が好きな人が喜ぶ",
         "official_en": "A refreshing, light shosh known for its\nunique, sky-blue color. Primarily enjoyed\nby lovers of fermented drinks.",
-        "real_en": "A Soush with the fresh color of a blue sky.\nIts light flavor makes it easy to keep drinking.\nPrimarily enjoyed by fermented drink lovers."
+        "real_en": "A Soush with the fresh color of a blue sky.\nIts light flavor makes it endlessly drinkable.\nPrimarily enjoyed by fermented drink lovers."
       },
       "review": {
         "status": "CHANGE"
@@ -18967,7 +18967,7 @@
       "text": {
         "jp": "かつてアム・ルーで作られていた\nユ・ファスが愛した花の模様の織物\n主に美しい物が好きな人が喜ぶ",
         "official_en": "Stitched in Ahm Lu and patterned after\na flower beloved by Yu Phas. Primarily\nenjoyed by those who appreciate beauty.",
-        "real_en": "A textile once made in Ahm Lu, patterned with flowers beloved by Yu Phas. Primarily enjoyed by admirers of beautiful things."
+        "real_en": "A textile once made in Ahm Lu, patterned\nwith flowers beloved by Yu Phas.\nPrimarily enjoyed by admirers of beauty."
       },
       "review": {
         "status": "CHANGE"
@@ -19375,7 +19375,7 @@
       "text": {
         "jp": "冷静で穏やかな雰囲気が表現された\n女神ジュラの彫像\n早く依頼人に渡してあげよう",
         "official_en": "A statue of the goddess Jurah. Just looking\nat it brings peace and calm. Deliver it when\nyou can.",
-        "real_en": "A statue of the goddess Jurah, capturing her calm, serene bearing. Deliver it to the client soon."
+        "real_en": "A statue of the goddess Jurah,\ncapturing her calm, serene bearing.\nDeliver it to the client soon."
       },
       "review": {
         "status": "CHANGE"
@@ -19681,7 +19681,7 @@
       "text": {
         "jp": "焔将ギスコが遺した財宝のひとつ\n美しい人魚の姿が描かれた宝石箱\n早く依頼人に渡してあげよう",
         "official_en": "A jewelry box with a mermaid on it, left\nbehind by the Flame Lord Gisco. Deliver\nit when you can.",
-        "real_en": "A jewel box depicting a beautiful mermaid, one of the treasures left by Flame General Gisco. Deliver it to the client soon."
+        "real_en": "A jewel box depicting a beautiful mermaid,\na treasure left by Flame General Gisco.\nDeliver it to the client soon."
       },
       "review": {
         "status": "CHANGE"
@@ -19783,7 +19783,7 @@
       "text": {
         "jp": "砂漠などに生息する極めて獰猛な\n蠍の尾を集めて束にしたもの\n早く依頼人に渡してあげよう",
         "official_en": "A bundle of desert scorpion tails. You\nshould get this to the client as soon\nas you can.",
-        "real_en": "A bundle of tails from exceptionally ferocious scorpions found in deserts. Deliver them to the client soon."
+        "real_en": "A bundle of tails from exceptionally\nferocious scorpions found in deserts.\nDeliver them to the client soon."
       },
       "review": {
         "status": "CHANGE"
@@ -20395,7 +20395,7 @@
       "text": {
         "jp": "超常的な力が得られるとされる\nただならぬ雰囲気が漂う小瓶\n早く依頼人に渡してしまおう",
         "official_en": "A vial of suspicious liquid rumored to grant\nsupernatural powers. Deliver this while\nyou can.",
-        "real_en": "A small vial with an unsettling aura, said to grant supernatural powers. Deliver it to the client soon."
+        "real_en": "A small vial with an unsettling aura,\nsaid to grant supernatural powers.\nDeliver it to the client soon."
       },
       "review": {
         "status": "CHANGE"
@@ -20548,7 +20548,7 @@
       "text": {
         "jp": "生物の魂がなんらかの理由で\n物質化したとされる希少な品\n早く依頼人に渡してあげよう",
         "official_en": "A rare gem, said to be the crystallized\nessence of a soul. Deliver this as soon\nas you can.",
-        "real_en": "A rare object said to have formed when a living creature's soul somehow took physical form. Deliver it to the client soon."
+        "real_en": "A rare object said to have formed when\na living creature's soul somehow took\nphysical form. Deliver it to the client soon."
       },
       "review": {
         "status": "CHANGE"
@@ -21874,7 +21874,7 @@
       "text": {
         "jp": "海賊王ドレイクが人々から\n奪い集めた高価な金品が詰まった袋",
         "official_en": "A bag filled with riches that Drake, the\nPirate King, stole from the people. Can be\nsold at a shop.",
-        "real_en": "A bag stuffed with valuable gold and other riches stolen from the people by Drake, the Pirate King."
+        "real_en": "A bag stuffed with money and valuables\nDrake, the Pirate King, stole from the people."
       },
       "review": {
         "status": "CHANGE"
@@ -22639,7 +22639,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと指揮術技能が少し上がる",
         "official_en": "Use to slightly increase authority skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the Authority skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the Authority skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22690,7 +22690,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと指揮術技能が大きく上がる",
         "official_en": "Use to greatly increase authority skill.",
-        "real_en": "A detailed, advanced illustrated manual.\nGreatly increases the Authority skill when used."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the Authority skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22741,7 +22741,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと馬術技能が少し上がる",
         "official_en": "Use to slightly increase riding skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the Riding skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the Riding skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22792,7 +22792,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと馬術技能が大きく上がる",
         "official_en": "Use to greatly increase riding skill.",
-        "real_en": "A detailed, advanced illustrated manual. Use to greatly increase the Riding skill."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the Riding skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22843,7 +22843,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと重装術技能が少し上がる",
         "official_en": "Use to slightly increase heavy-armor skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the Heavy Armor skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the Heavy Armor skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22894,7 +22894,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと重装術技能が大きく上がる",
         "official_en": "Use to greatly increase heavy-armor skill.",
-        "real_en": "A detailed, advanced illustrated manual. Use to greatly increase the Heavy Armor skill."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the Heavy Armor skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22945,7 +22945,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと飛行術技能が少し上がる",
         "official_en": "Use to slightly increase flying skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the Flying skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the Flying skill."
       },
       "review": {
         "status": "CHANGE"
@@ -22996,7 +22996,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと飛行術技能が大きく上がる",
         "official_en": "Use to greatly increase flying skill.",
-        "real_en": "A detailed, advanced illustrated manual. Use to greatly increase the Flying skill."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the Flying skill."
       },
       "review": {
         "status": "CHANGE"
@@ -23047,7 +23047,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと黒魔術技能が少し上がる",
         "official_en": "Use to slightly increase black-magic skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the Black Magic skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the Black Magic skill."
       },
       "review": {
         "status": "CHANGE"
@@ -23098,7 +23098,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと黒魔術技能が大きく上がる",
         "official_en": "Use to greatly increase black-magic skill.",
-        "real_en": "A detailed, advanced illustrated manual. Use to greatly increase the Black Magic skill."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the Black Magic skill."
       },
       "review": {
         "status": "CHANGE"
@@ -23149,7 +23149,7 @@
       "text": {
         "jp": "図版を用いた解りやすい教本\n使うと白魔術技能が少し上がる",
         "official_en": "Use to slightly increase white-magic skill.",
-        "real_en": "An easy-to-follow illustrated manual. Use to slightly increase the White Magic skill."
+        "real_en": "An easy-to-follow illustrated manual.\nUse to slightly increase the White Magic skill."
       },
       "review": {
         "status": "CHANGE"
@@ -23200,7 +23200,7 @@
       "text": {
         "jp": "図版を用いた詳細で高度な教本\n使うと白魔術技能が大きく上がる",
         "official_en": "Use to greatly increase white-magic skill.",
-        "real_en": "A detailed, advanced illustrated manual. Use to greatly increase the White Magic skill."
+        "real_en": "A detailed, advanced illustrated manual.\nUse to greatly increase the White Magic skill."
       },
       "review": {
         "status": "CHANGE"
@@ -23302,7 +23302,7 @@
       "text": {
         "jp": "使うと、永遠の冬をもたらす\n最上級魔法\n「フィンブルの夜」を習得する",
         "official_en": "Use to learn Fimbulvetr Night, the ultimate\nice magic with the power to summon an\neternal winter.",
-        "real_en": "Use to learn Night of Fimbul, the highest level of magic that brings eternal winter."
+        "real_en": "Use to learn Night of Fimbul, the ultimate\nmagic that brings eternal winter."
       },
       "review": {
         "status": "CHANGE"
@@ -24577,7 +24577,7 @@
       "text": {
         "jp": "開けると、錬成された鉄の武器を\nランダムに1つ獲得する",
         "official_en": "Use to obtain one random refined\niron weapon.",
-        "real_en": "Open to obtain one random refined iron weapon."
+        "real_en": "Open to obtain one random\nrefined iron weapon."
       },
       "review": {
         "status": "CHANGE"
@@ -25138,7 +25138,7 @@
       "text": {
         "jp": "魔封状態を解除し、\n魔封状態にならなくなる\n（マップ終了まで）",
         "official_en": "Removes Silence and unit cannot be\nSilenced until the end of the map.",
-        "real_en": "Removes Magic Seal and prevents it from affecting the unit until the end of the map."
+        "real_en": "Removes Magic Seal and prevents it from\naffecting the unit until the end of the map."
       },
       "review": {
         "status": "CHANGE"
@@ -26311,7 +26311,7 @@
       "text": {
         "jp": "魔法攻撃\n攻撃された時、戦闘を中断し、\n隣接する敵を含め反撃する",
         "official_en": "A magic attack. After foe attacks, unit's\ncounter stops combat and attacks target\nand all adjacent foes.",
-        "real_en": "A magical attack. When attacked, interrupts combat and counterattacks the target and adjacent foes."
+        "real_en": "A magical attack. When attacked,\ninterrupts combat and counterattacks\nthe target and adjacent foes."
       },
       "review": {
         "status": "CHANGE"
@@ -28657,7 +28657,7 @@
       "text": {
         "jp": "試合の勝者を決める証の品\n所持しているユニットの\n守備を0にする",
         "official_en": "The object that will decide today's winner.\nReduces Def of unit carrying it to 0.",
-        "real_en": "A token used to decide the winner of the match. Sets the carrying unit's Def to 0."
+        "real_en": "A token that determines the match's winner.\nSets the carrying unit's Def to 0."
       },
       "review": {
         "status": "CHANGE"

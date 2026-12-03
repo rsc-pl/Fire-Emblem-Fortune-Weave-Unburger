@@ -4993,10 +4993,10 @@
       "text": {
         "jp": "先攻での戦闘後、敵の速さ<#TAG:0001:0000:0000:>\n（1回戦闘すると元に戻る）",
         "official_en": "After combat, if unit attacked first, inflicts\nSpd<#TAG:0001:0000:0000:> on foe through their next combat.",
-        "real_en": null
+        "real_en": "After combat, if unit attacked first, inflicts\nSpd<#TAG:0001:0000:0000:> on foe until foe's next combat ends."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -15958,10 +15958,10 @@
       "text": {
         "jp": "【重装】攻撃時、魔力％で発動\n与えたダメージの半分HP回復する",
         "official_en": "[Armored] Unit recovers HP equal to half\nthe damage they deal when attacking.\nTrigger % = Mag.",
-        "real_en": null
+        "real_en": "[Armored] When attacking, unit recovers HP\nequal to half the damage dealt.\nTrigger % = Mag."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -20599,10 +20599,10 @@
       "text": {
         "jp": "敵が毒状態なら、\n与えたダメージの半分HP回復する",
         "official_en": "If foe is Poisoned, unit recovers HP equal to\nhalf the damage they deal.",
-        "real_en": null
+        "real_en": "If foe is Poisoned, unit recovers HP equal to\nhalf the damage dealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -22486,10 +22486,10 @@
       "text": {
         "jp": "与えたダメージの半分HP回復する",
         "official_en": "Unit recovers HP equal to half the\ndamage they deal.",
-        "real_en": null
+        "real_en": "Unit recovers HP equal to half the\ndamage dealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -25648,10 +25648,10 @@
       "text": {
         "jp": "命中させた時、敵の回避<#TAG:0001:0000:0000:>\n（1回戦闘すると元に戻る）\n（追撃不可能）",
         "official_en": "If unit's attack hits, inflicts Avo<#TAG:0001:0000:0000:> on foe\nthrough their next combat. Cannot make\na follow-up.",
-        "real_en": null
+        "real_en": "If unit's attack hits, inflicts Avo<#TAG:0001:0000:0000:> on foe\nuntil foe's next combat ends. Cannot make\na follow-up."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -26923,10 +26923,10 @@
       "text": {
         "jp": "戦闘後、その敵の回避<#TAG:0001:0000:0000:>\n（1回戦闘すると元に戻る）",
         "official_en": "After combat, inflicts Avo<#TAG:0001:0000:0000:> on foe\nthrough their next combat.",
-        "real_en": null
+        "real_en": "After combat, inflicts Avo<#TAG:0001:0000:0000:> on foe\nuntil foe's next combat ends."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -30850,10 +30850,10 @@
       "text": {
         "jp": "与えたダメージの半分HP回復する",
         "official_en": "Unit recovers HP equal to half the\ndamage they deal.",
-        "real_en": null
+        "real_en": "Unit recovers HP equal to half the\ndamage dealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -31207,10 +31207,10 @@
       "text": {
         "jp": "命中させた時、\n敵の「冥府の加護」を無効化する\n（1回戦闘すると元に戻る）",
         "official_en": "If unit's attack hits, neutralizes\nUnderworld Boon on foe through\ntheir next combat.",
-        "real_en": null
+        "real_en": "If unit's attack hits, neutralizes\nUnderworld Boon on foe until foe's\nnext combat ends."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -34420,10 +34420,10 @@
       "text": {
         "jp": "魔法での攻撃時、<#TAG:0001:0000:0000:>％で発動\n与えたダメージの半分HP回復する",
         "official_en": "Unit recovers HP equal to half the damage\nthey deal when attacking with magic.\nTrigger % = <#TAG:0001:0000:0000:>.",
-        "real_en": null
+        "real_en": "When attacking with magic, unit recovers HP\nequal to half the damage dealt.\nTrigger % = <#TAG:0001:0000:0000:>."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -43345,10 +43345,10 @@
       "text": {
         "jp": "<#TAG:0001:0000:0000:>ターンの間、\n灯篭を魔法で保護する\n最大<#TAG:0001:0001:0000:>回",
         "official_en": "Braziers are magically protected for\n<#TAG:0001:0000:0000:> <#TAG:0004:0000:000D:04007475726E05007475726E73>. (Max <#TAG:0001:0001:0000:> <#TAG:0004:0001:000B:0300757365040075736573>.)",
-        "real_en": null
+        "real_en": "Lanterns are magically protected for\n<#TAG:0001:0000:0000:> <#TAG:0004:0000:000D:04007475726E05007475726E73>. (Max <#TAG:0001:0001:0000:> <#TAG:0004:0001:000B:0300757365040075736573>.)"
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -47068,10 +47068,10 @@
       "text": {
         "jp": "必殺の一撃発生時、\n与えたダメージの1/3HPを回復する",
         "official_en": "If unit makes a critical, unit recovers HP\nequal to a third of the damage they deal.",
-        "real_en": null
+        "real_en": "If unit lands a critical, unit recovers HP\nequal to a third of the damage dealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
@@ -50689,10 +50689,10 @@
       "text": {
         "jp": "与えたダメージの半分HP回復する",
         "official_en": "Unit recovers HP equal to half the damage\nthey deal.",
-        "real_en": null
+        "real_en": "Unit recovers HP equal to half the damage\ndealt."
       },
       "review": {
-        "status": "KEEP"
+        "status": "CHANGE"
       }
     },
     {
