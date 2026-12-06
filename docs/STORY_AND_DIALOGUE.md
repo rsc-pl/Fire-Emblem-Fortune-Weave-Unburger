@@ -69,9 +69,9 @@ The previous line explains that Zenzele lost his mind because he convinced himse
 
 | Japanese | Official English | Revised translation |
 | --- | --- | --- |
-| お前を出すのはワシの判断だ。<br>なんとか奴らを片づけてくれ。 | I got the authority to release you, so...I am.<br>Take care of these thugs! | I'm letting you out on my own authority.<br>Do what you can to deal with those thugs. |
+| お前を出すのはワシの判断だ。<br>なんとか奴らを片づけてくれ。 | I got the authority to release you, so...I am.<br>Take care of these thugs! | Letting you out is my call.<br>Do what you can to deal with those thugs. |
 
-Gabriel takes responsibility for releasing Bertrand: it was his own decision. The English asserts his authority to release him without making that responsibility explicit.
+Gabriel makes it clear that releasing Bertrand is his own decision. The official English instead emphasizes his authority to release a prisoner.
 
 ## Dietrich’s story
 

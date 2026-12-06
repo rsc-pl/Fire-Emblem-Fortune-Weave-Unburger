@@ -671,10 +671,10 @@ In both Japanese variants of her recruitment dialogue, Ultand says she has been 
 
 | Japanese | Official English | Revised translation |
 | --- | --- | --- |
-| 生きている間に幸福を求めてこその<br>人にございます。ご自分を殺してはいけません。 | Do not hurry to your death while you still have a<br>right to happiness in life. | Seeking happiness in life is what makes us human.<br>You mustn't deny yourself. |
+| 生きている間に幸福を求めてこその<br>人にございます。ご自分を殺してはいけません。 | Do not hurry to your death while you still have a<br>right to happiness in life. | Seeking happiness in life is what makes us human.<br>You mustn't sacrifice yourself. |
 | サラミスの民衆の前で誓いを立てた即位の日、<br>私は個人の幸福を求めることは捨てた。 | On the day of my coronation, when I swore my oath<br>to the people of Saramis, I renounced that right. | At my coronation, when I swore to Salamis's people,<br>I gave up seeking happiness for myself. |
 
-Bonaparte urges Theodora not to suppress her own desires and says that seeking happiness is part of being human. The official line turns this into a warning against hastening her death. Theodora’s answer makes clear that she gave up seeking personal happiness when she became queen; the official version also retains that renunciation.
+Bonaparte reminds Theodora that she is human before she is a ruler. His choice of words carries both the idea of suppressing one's own desires and the danger of sacrificing one's life. The official English focuses on the latter and replaces his statement about human nature with a reference to the right to happiness. Theodora's reply confirms that she gave up pursuing personal happiness when she became queen.
 
 ## Friendship, loyalty and trust
 
@@ -783,13 +783,13 @@ Theodora explains why Tobias should address her by her royal title in front of o
 
 Theodora tells Bertrand that a person burdened by a guilty conscience could not wield such unclouded technique, then suggests that someone who envied him drew him into a conspiracy. The English replaces the specific reference to guilt with a judgment about moral character and poetic fighting, and omits envy as the suspected motive.
 
-### Thinking about dying or the afterlife
+### Granny's advice on life and death
 
 | Japanese | Official English | Revised translation |
 |---|---|---|
-| 今生きているものが、死ぬときのことなんか<br>考えるもんじゃないよ。 | The living need not be concerned with what may<br>come after death. | Those of us still alive shouldn't be thinking<br>about when we're going to die. |
+| 今生きているものが、死ぬときのことなんか<br>考えるもんじゃないよ。 | The living need not be concerned with what may<br>come after death. | While we're alive, we shouldn't be<br>thinking about dying. |
 
-In response to a child asking if she can meet Yu Phas when she dies, Granny tells those who are alive not to think about when they will die. The official English instead says they should not concern themselves with what happens after death. Her following advice is to live with all one’s strength until the final moment.
+When the young Theodora asks whether she will meet Yu Phas after death, Granny tells her not to dwell on dying while she is still alive. The English focuses on the afterlife and gives Granny a more formal, bookish manner of speaking. Her next words urge Theodora to live with all her might until her final moment.
 
 ### Admiration for a man regarded as an older brother
 
@@ -879,7 +879,7 @@ Majide admits that he wants to be genuinely needed. The English has him say it h
 |---|---|---|
 | 実は、暇を出してもいいと言われてしまってな……<br>しばらくの間、どこかで気分を変えてこいと。 | And said she would not mind dismissing me, if the<br>change of environment might ease my distress. | In fact, she offered me some time off...<br>Told me to go away for a change of scene. |
 
-The princess notices Buccaneer's distress in both versions. In Japanese, he says she offered him time away for a change of scene. The English wording suggests he has been dismissed.
+The princess notices Buccaneer's distress in both versions. In Japanese, he says she offered him time away for a change of scene. The English makes the offer sound like a possible dismissal.
 
 ### Ursula’s conditions for joining
 
@@ -1969,9 +1969,9 @@ Lillian invites the Savior home to meet her family in both versions. She then ex
 
 | Japanese | Official English | Revised translation |
 | --- | --- | --- |
-| 無論、お前も我がサラミスの臣民の一人。<br>実力がある以上、家も派閥も関係ない。 | You are one of my subjects—I love and care for you<br>too. Your house and your faction are not your worth. | You too are my subject in Salamis. If you have the<br>skill, your house and faction are irrelevant. |
+| 無論、お前も我がサラミスの臣民の一人。<br>実力がある以上、家も派閥も関係ない。 | You are one of my subjects—I love and care for you<br>too. Your house and your faction are not your worth. | Of course, you're one of my subjects in Salamis.<br>Given your skill, your house and faction don't matter. |
 
-Theodora tells Lillian that her house and faction do not matter as long as she has the necessary ability. The official English drops that condition and adds an expression of love and care from the queen.
+Theodora acknowledges Lillian's ability and tells her that neither her house nor her faction matters. The official English omits the reference to her ability and adds an expression of love and care from the queen.
 
 ### Loretta and Michaela
 
@@ -2020,12 +2020,12 @@ Loretta first suggests looking after the children together, then asks the Savior
 | Japanese | Official English | Revised translation |
 |---|---|---|
 | いんや怒るぞ！　おまえと遊べなくなるのは<br>寂しいから嫌だ！ | Too late! I don't like that guy getting in the way of<br>having a good time with you. He killed the mood. | Oh, I'm mad, all right! I'd miss hanging out with you<br>if we couldn't do it anymore. I won't have that! |
-| おうとも。活きのいい可愛い子供と<br>遊ぶのは楽しいからなー。 | Hell yeah. I love playing with kiddos who've got<br>some spirit in 'em. | Of course! It's fun playing<br>with cute, lively children. |
+| おうとも。活きのいい可愛い子供と<br>遊ぶのは楽しいからなー。 | Hell yeah. I love playing with kiddos who've got<br>some spirit in 'em. | You bet! It's fun playing<br>with cute, lively kids. |
 | ワシはこの顔だから、滅多に子供と遊べねぇ。<br>懐かれると嬉しいもんでなー。 | This mug of mine means I don't often get the chance.<br>It means a lot when someone warms up to me. | With a face like mine, I rarely get to play with kids.<br>It makes me happy when one takes to me. |
 
 Tobias says he would be lonely if he could no longer spend time with Loretta. That admission is replaced by a complaint about someone spoiling the mood.
 
-Both versions make clear that Tobias enjoys playing with children. The Japanese also calls them cute and explicitly links their acceptance of him to the fact that his appearance rarely gives him the opportunity to play with them.
+Both versions make clear that Tobias enjoys playing with children and rarely gets the chance because of his appearance. In Japanese, he also calls the children cute and speaks specifically about how happy he is when a child takes to him.
 
 ### Loretta and Ultand
 

@@ -1,16 +1,22 @@
-# Fire Emblem: Myriad Purples, a Thousand Crimsons UNBURGER
+# Fire Emblem: Myriad Purples, a Thousand Crimsons UNBURGER Mod
+
+![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-01.jpg)
 
 An English retranslation and restoration patch for the Nintendo Switch 2 release of *Fire Emblem Fortune's Weave* (ファイアーエムブレム 万紫千紅).
 
 ## Why we made this patch
 
-The English localization of this Fire Emblem changes a great deal of what the characters say. In some conversations, people are given completely different reasons for doing things. Family relationships are obscured, important details about the world disappear, and even instructions explaining how to win a battle can end up telling the player to do the opposite of what the Japanese says.
+The English localization changes a great deal of what the characters say. In some conversations, people are given completely different reasons for doing things. Family relationships are obscured, important details about the world disappear, and even instructions explaining how to win a battle can end up telling the player to do the opposite of what the Japanese says.
 
 Everyday dialogue has also been heavily rewritten. Expressions of concern can sound dismissive in English, and sincere compliments sometimes turn into jokes. Over a longer conversation, such changes can give a very different impression of the speaker.
 
-Whenever the official English matched the Japanese and read naturally, we left it alone. Surprisingly few lines could be kept as they were. Sometimes changing a word or two was enough; elsewhere we had to translate whole conversations again. The aim was to write natural English without changing the characters' personalities or inventing details about the world.
+Whenever the official English matched the Japanese and read naturally, we left it alone. Many other lines needed work. Sometimes changing a word or two was enough; elsewhere we had to translate whole conversations again. The aim was to write natural English without changing the characters' personalities or inventing details about the world.
 
-In all, **more than 40,000 lines of text have been changed**, including the restored names and terminology.
+In all, **more than 40,000 text entries have been changed**, including the restored names and terminology.
+
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-17.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-04.jpg)|
 
 ## The Japanese title
 
@@ -24,6 +30,10 @@ In all, **more than 40,000 lines of text have been changed**, including the rest
 
 For more on the expression and its possible interpretations, see [The Original Japanese Title](docs/GAME_TITLE.md).
 
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-11.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-16.jpg)|
+
 ## A few examples of what changed
 
 The following examples are a small selection from the [translation documentation](docs/README.md). All use the Honorifics version of the patch.
@@ -36,7 +46,7 @@ The following examples are a small selection from the [translation documentation
 |---|---|---|
 | セオドラ陛下は、女のあたしも<br>ドキッとするくらい素敵な人です。 | Your Majesty, you are beyond compare. Next to you,<br>I'm just a silly girl. It's overwhelming. | Your Majesty, you're so lovely<br>you make even my heart skip a beat, and I'm a woman too. |
 
-Tiara openly tells Theodora that she is so lovely that even she, a woman, feels her heart skip a beat. In English, Tiara calls herself a silly girl by comparison. Her admiration takes on a completely different tone, and the remark about being a woman disappears altogether.
+Tiara tells Theodora that she is so lovely that even she, a woman, feels her heart skip a beat. The English replaces that remark with a self-deprecating comparison: Tiara calls herself a silly girl next to Theodora.
 
 ### Leda’s pursuit of Bertrand
 
@@ -46,7 +56,7 @@ Tiara openly tells Theodora that she is so lovely that even she, a woman, feels 
 | マードルさまの文書にあった奴らを殺して、<br>ベルトランのことを必死に追い続けて…… | Everyone on Mahdel's list was dead, and I'd set<br>aside my desperate pursuit of Bertrand. | I killed those named in Mardle-sama's documents<br>and kept pursuing Bertrand desperately... |
 | それが一段落したときに、あたしは自分が<br>生きる意味がわからなくなったんです。 | I felt that I no longer had any purpose in life. | When that finally settled down,<br>I no longer knew what I was living for. |
 
-Leda says that revenge was the only thing keeping her alive after Kassite went up in flames. She killed the people named in Mardle's documents and kept pursuing Bertrand. When that period finally settled down, she lost her sense of purpose. The official English removes her admission of killing those people and presents her desire for revenge and her pursuit of Bertrand as already over.
+Leda says that revenge was the only thing keeping her alive after Kassite went up in flames. She killed the people named in Mardle's documents and kept pursuing Bertrand. When that period finally settled down, she lost her sense of purpose. The official English removes her admission of killing those people and skips over that period of her life by presenting her revenge and pursuit as already over.
 
 ### Esmeralda remembers her father's death
 
@@ -82,7 +92,7 @@ Goliath has decided that life is still worth living, even for someone who is hat
 |---|---|---|
 | 嫌だなあ。もし預言が本当なら、<br>これから世界が乱れちゃうのかな。 | I guess the prophecy is dumb, then. If it was true, the<br>world would have been destroyed by now, right? | Oh no... If the prophecy is true,<br>is the world about to fall into chaos? |
 
-Kai is worried about what will happen if the prophecy comes true. The English has him call the prophecy dumb and argue that the world should already have been destroyed. His attitude and even the point in time at which he expects the disaster to happen are different.
+Kai is worried about what will happen if the prophecy is true. The English has him call the prophecy dumb and argue that the world should already have been destroyed. His attitude and even the point in time at which he expects the disaster to happen are different.
 
 ### A promise not to forget his sister
 
@@ -124,7 +134,7 @@ The Japanese names a food from the game's world and describes its taste. Both de
 | 第一の試練……<br>時が来るまでに装置を起動するがよい…… | For your first trial, you must deactivate the devices<br>within the time limit. | The first trial...<br>Activate the devices before time runs out... |
 | ……よくわからないけれど、<br>あれを起動したらいいってことなのかね？ | This is all a bit beyond me, but I think those are the<br>things he wants us to deactivate. | ...I'm not entirely sure, but<br>I guess we're supposed to activate those things? |
 
-The player is supposed to activate the devices. The official English gets this instruction backwards in two consecutive lines. There are similar problems elsewhere. For instance, one version of the Magic Orb match asks the player to hold a single orb until the match ends, yet the English tells the player to collect more orbs. The Japanese description of Theodora's Blaze Art also specifies that it strikes the nearest enemy in a straight line.
+The player is supposed to activate the devices. The official English gets this instruction backwards in two consecutive lines. There are similar problems elsewhere. For instance, one version of the Magic Orb match asks the player to hold a single orb until the match ends, yet the English tells the player to collect more orbs. The Japanese description of Theodora's Blaze Art specifies that it strikes the nearest enemy in a straight line; the English describes it as targeting a distant unit instead.
 
 ## Names and terminology
 
@@ -147,9 +157,14 @@ Some names and terms will be familiar to players of earlier English Fire Emblem 
 | リザイア | Nosferatu | Lizaia |
 | 邪剣エンジュラ | Angela | Evil Sword Enjura |
 
-Fotona (フォトナ), for instance, may have been inspired by the Roman goddess Fortuna, but Fortuna's name is written フォルトゥナ in Japanese. We have kept that distinction.
+Fotona (フォトナ), for instance, may have been inspired by the Roman goddess Fortuna, but she is a distinct goddess within the game's world. Fortuna's name is written フォルトゥナ in Japanese. We have kept that distinction.
 
 Suggestions for alternative spellings are welcome when backed by linguistic or historical evidence. Restoring the Japanese names is a central part of the patch. The [character name documentation](docs/CHARACTER_NAMES.md) explores several examples in more detail, including the English names used on official Japanese character profiles.
+
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-21.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-26.jpg)|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-31.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-40.jpg)|
 
 ## Two versions of the patch
 
@@ -159,13 +174,16 @@ Japanese forms of address can tell us how close two characters are, how formally
 
 **No Honorifics** uses the same translation, with those forms of address adapted to natural English. Both versions share the restored names, terminology and story content. There will be no separate version that reintroduces localized names or terminology.
 
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-37.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-39.jpg)|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-34.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-29.jpg)|
+
 ## Japanese voices
 
 The patch forces Japanese voices by default, so the game starts with the original voice track. The translation follows the Japanese script and the original performances. With the English dub, you would frequently hear dialogue that differs from the text on screen, sometimes quite substantially.
 
 ## What the patch covers
-
-The patch covers:
 
 - Main story dialogue, side stories, quests and endings.
 - Support conversations, character profiles, everyday dialogue and battle lines.
@@ -184,7 +202,7 @@ If you find a mistranslation, an inconsistent name, an awkward line, a typo or a
 
 We welcome criticism of the translation itself, including places where our English could read better while preserving the original meaning. Requests to restore changes made by the localization without an argument grounded in the Japanese script will not be considered.
 
-## Installation and building from source
+## Installation and compatibility
 
 You need your own copy of the game. Install the release as a game mod on a compatible Nintendo Switch 2 setup. The repository contains translation data and build tools; it does not distribute the game itself.
 
@@ -193,6 +211,11 @@ The patch currently supports **game version 1.0**. We're working on a universal 
 ## Documentation
 
 [Notable Translation Changes](docs/README.md)
+
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-15.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-18.jpg)|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-13.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-05.jpg)|
 
 ## Credits
 
@@ -224,3 +247,8 @@ The patch currently supports **game version 1.0**. We're working on a universal 
 - Shiroquill
 
 This is an unofficial fan translation and restoration patch.
+
+| | |
+|-|-|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-02.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-19.jpg)|
+|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-20.jpg)|![Fire Emblem: Myriad Purples, a Thousand Crimsons (Fortune's Weave) screenshot](assets/screens/FE-MPTC-28.jpg)|
